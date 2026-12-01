@@ -145,8 +145,6 @@ jobs:
           open(p, 'w', encoding='utf-8').write(s)
           print('Manifest patched:', changed)
           PY
-          echo "--- manifest head ---"
-          head -c 600 AndroidManifest.xml; echo
 
           IDX=assets/ui/index.html
           if ! grep -q 'id="ufab"' "$IDX"; then
@@ -218,6 +216,16 @@ jobs:
           print('UI injected, new size:', len(html))
           PY
           fi
+
+      - name: Dump builder internals
+        run: |
+          cd "$PROJ"
+          echo "=== assets tree (toolchain?) ==="
+          find assets -maxdepth 3 | head -80
+          echo "=== aapt mentions in BuilderBridge ==="
+          grep -n -B3 -A25 'aapt' BuilderBridge.java | head -250
+          echo "=== unpack/toolchain logic ==="
+          grep -n -i -B2 -A20 'toolchain\|unpack\|unzip' BuilderBridge.java | head -150
 
       - name: Build APK
         run: |
