@@ -48,6 +48,21 @@ jobs:
           echo "--- Uri imports ---"
           grep -n 'import android.net.Uri' MainActivity.java BuilderBridge.java || true
 
+      - name: Show UI and bridge facts
+        run: |
+          cd "$PROJ"
+          echo "=== addJavascriptInterface calls ==="
+          grep -rn 'addJavascriptInterface' --include='*.java' . || true
+          echo "=== @JavascriptInterface methods ==="
+          grep -rn -A1 '@JavascriptInterface' --include='*.java' . || true
+          echo "=== html files in project ==="
+          find . -name '*.html' | head -20
+          IDX=$(find . -name 'index.html' | head -1)
+          echo "=== index.html: inputs and body end ==="
+          grep -n '<input\|<select\|</body>\|Папка проекта' "$IDX" | head -20
+          echo "=== index.html: first 60 lines ==="
+          sed -n '1,60p' "$IDX"
+
       - name: Build APK
         run: |
           set -e
@@ -55,15 +70,9 @@ jobs:
           D8="$ANDROID_HOME/build-tools/35.0.0/d8"
           AJ="$ANDROID_HOME/platforms/android-34/android.jar"
           cd "$PROJ"
-          echo "--- project files ---"
-          ls -la
           AARGS=""
           if [ -d assets ]; then
             AARGS="-A assets"
-            echo "--- assets content ---"
-            find assets -maxdepth 3
-          else
-            echo "!!! assets folder not found in project root !!!"
           fi
           "$BT/aapt2" compile --dir res -o /tmp/res.zip
           "$BT/aapt2" link -o /tmp/app-unsigned.apk -I "$AJ" --manifest AndroidManifest.xml /tmp/res.zip $AARGS --auto-add-overlay
@@ -71,8 +80,6 @@ jobs:
           mkdir -p classes /tmp/dex
           find . -maxdepth 1 -name '*.java' > /tmp/sources.txt
           javac --release 11 -classpath "$AJ" -d classes @/tmp/sources.txt
-          echo "--- compiled classes ---"
-          find classes -name '*.class'
           jar cf /tmp/classes.jar -C classes .
           "$D8" --release --min-api 21 --lib "$AJ" --output /tmp/dex /tmp/classes.jar
           (cd /tmp/dex && zip -q /tmp/app-unsigned.apk classes.dex)
