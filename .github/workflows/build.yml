@@ -1,1 +1,53 @@
+name: build-apk
+on:
+  push:
+  workflow_dispatch:
 
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+
+      - name: Accept licenses and install SDK parts
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Unpack project
+        run: |
+          unzip -o unlex-project.zip -d extracted
+          PROJ=$(find extracted -maxdepth 4 -type f -name AndroidManifest.xml | head -1 | xargs dirname)
+          echo "PROJ=$PROJ" >> "$GITHUB_ENV"
+
+      - name: Build APK
+        run: |
+          set -e
+          BT="$ANDROID_HOME/build-tools/34.0.0"
+          AJ="$ANDROID_HOME/platforms/android-34/android.jar"
+          cd "$PROJ"
+          "$BT/aapt2" compile --dir res -o /tmp/res.zip
+          "$BT/aapt2" link -o /tmp/app-unsigned.apk -I "$AJ" --manifest AndroidManifest.xml /tmp/res.zip --auto-add-overlay
+          mkdir -p classes /tmp/dex
+          find . -maxdepth 1 -name '*.java' > /tmp/sources.txt
+          javac -classpath "$AJ" -d classes @/tmp/sources.txt
+          "$BT/d8" --release --min-api 21 --lib "$AJ" --output /tmp/dex $(find classes -name '*.class')
+          (cd /tmp/dex && zip -q /tmp/app-unsigned.apk classes.dex)
+          keytool -genkeypair -keystore /tmp/debug.keystore -alias debug \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass android -keypass android -dname "CN=Unlex Debug"
+          "$BT/zipalign" -f 4 /tmp/app-unsigned.apk /tmp/app-aligned.apk
+          "$BT/apksigner" sign --ks /tmp/debug.keystore --ks-pass pass:android \
+            --key-pass pass:android --out /tmp/UnlexBuilder.apk /tmp/app-aligned.apk
+          cp /tmp/UnlexBuilder.apk "$GITHUB_WORKSPACE/"
+          ls -l "$GITHUB_WORKSPACE/UnlexBuilder.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UnlexBuilder-apk
+          path: UnlexBuilder.apk
