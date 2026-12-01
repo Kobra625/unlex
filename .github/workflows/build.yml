@@ -235,63 +235,49 @@ jobs:
 
       - name: Fetch on-device toolchain + dump engine
         run: |
-          set -e
           cd "$PROJ"
           mkdir -p assets/bin/lib assets/engine
 
           echo "=== download static aapt (aarch64) ==="
-          curl -s https://api.github.com/repos/lzhiyong/android-sdk-tools/releases/latest -o /tmp/rel.json || true
-          DL=$(python3 - <<'PY'
-          import json
-          try:
-              d = json.load(open('/tmp/rel.json'))
-              for a in d.get('assets', []):
-                  n = a['name']
-                  if 'aarch64' in n and n.endswith('.zip') and 'static' in n:
-                      print(a['browser_download_url'])
-                      break
-          except Exception as e:
-              print('ERR', e)
-          PY
-          )
-          if [ -z "$DL" ] || [ "$DL" = "ERR" ]; then
-            DL="https://github.com/lzhiyong/termux-ndk/releases/download/android-sdk/android-sdk-aarch64.zip"
-          fi
+          DL="https://github.com/lzhiyong/termux-ndk/releases/download/android-sdk/android-sdk-aarch64.zip"
           echo "URL: $DL"
-          curl -L "$DL" -o /tmp/tools.zip
+          curl -L --fail "$DL" -o /tmp/tools.zip || echo "DOWNLOAD FAILED"
+          ls -l /tmp/tools.zip || true
           rm -rf /tmp/sdktools && mkdir -p /tmp/sdktools
-          unzip -o /tmp/tools.zip -d /tmp/sdktools > /dev/null
+          unzip -o /tmp/tools.zip -d /tmp/sdktools > /dev/null 2>&1 || echo "UNZIP FAILED"
+          echo "=== sdktools files ==="
+          find /tmp/sdktools -maxdepth 4 -type f | head -80
+
           AA=$(find /tmp/sdktools -type f -name 'aapt' | head -1)
-          echo "aapt at: $AA"
-          if [ -n "$AA" ]; then cp "$AA" assets/bin/aapt; else
-            unzip -p /tmp/tools.zip 'android-sdk/build-tools/34.0.0/aapt' > assets/bin/aapt 2>/dev/null || true
-          fi
+          echo "aapt found at: ${AA:-NONE}"
+          [ -n "$AA" ] && cp "$AA" assets/bin/aapt
           A2=$(find /tmp/sdktools -type f -name 'aapt2' | head -1)
-          if [ -n "$A2" ]; then cp "$A2" assets/bin/aapt2; fi
-          find /tmp/sdktools -type f -name '*.so' | head -10 | while read so; do cp "$so" assets/bin/lib/; done
-          ls -l assets/bin assets/bin/lib
+          [ -n "$A2" ] && cp "$A2" assets/bin/aapt2
+          ZA=$(find /tmp/sdktools -type f -name 'zipalign' | head -1)
+          [ -n "$ZA" ] && cp "$ZA" assets/bin/zipalign
+          AS=$(find /tmp/sdktools -type f -name 'apksigner' | head -1)
+          [ -n "$AS" ] && cp "$AS" assets/bin/apksigner
+          find /tmp/sdktools -type f -name '*.so' | while read so; do cp "$so" assets/bin/lib/; done
 
           echo "=== android.jar ==="
           cp "$ANDROID_HOME/platforms/android-34/android.jar" assets/bin/android.jar
-          ls -l assets/bin/android.jar
 
-          echo "=== apksigner.dex (d8 поверх apksigner.jar) ==="
+          echo "=== apksigner.dex attempt (d8) ==="
           "$ANDROID_HOME/build-tools/35.0.0/d8" --release --min-api 21 --output /tmp/asdex \
-            "$ANDROID_HOME/build-tools/34.0.0/lib/apksigner.jar" || echo "d8 failed on apksigner.jar"
-          if [ -f /tmp/asdex/classes.dex ]; then
-            cp /tmp/asdex/classes.dex assets/engine/apksigner.dex
-            echo "apksigner.dex ready"
-          fi
+            "$ANDROID_HOME/build-tools/34.0.0/lib/apksigner.jar" || echo "D8 FAILED (терпимо, см. build.sh)"
+          [ -f /tmp/asdex/classes.dex ] && cp /tmp/asdex/classes.dex assets/engine/apksigner.dex && echo "apksigner.dex ready"
 
-          echo "=== assets после закупки ==="
-          find assets -maxdepth 3 -exec ls -ld {} \; | head -50
+          echo "=== assets/bin listing ==="
+          ls -l assets/bin
+          echo "=== assets/bin/lib ==="
+          ls -l assets/bin/lib | head -20
 
           echo "=== engine/build.sh (полный) ==="
-          cat engine/build.sh
+          cat assets/engine/build.sh || echo "нет файла"
           echo "=== engine/manifest.tmpl (полный) ==="
-          cat engine/manifest.tmpl
+          cat assets/engine/manifest.tmpl || echo "нет файла"
           echo "=== engine/mods-loader.js (первые 60 строк) ==="
-          head -60 engine/mods-loader.js
+          head -60 assets/engine/mods-loader.js || echo "нет файла"
           echo "=== BuilderBridge.java строки 1-83 ==="
           sed -n '1,83p' BuilderBridge.java
           echo "=== ensureToolchain ==="
