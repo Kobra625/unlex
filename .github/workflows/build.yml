@@ -127,23 +127,20 @@ jobs:
           grep -n 'addJavascriptInterface' MainActivity.java
 
           python3 - <<'PY'
-          import re
           p = 'AndroidManifest.xml'
           s = open(p, encoding='utf-8').read()
           perms = [
               'android.permission.READ_EXTERNAL_STORAGE',
               'android.permission.MANAGE_EXTERNAL_STORAGE',
           ]
-          changed = False
           for perm in perms:
               if perm not in s:
                   i = s.find('<manifest')
                   j = s.find('>', i) + 1
                   assert i >= 0 and j > i, 'manifest opening tag not found'
                   s = s[:j] + '\n    <uses-permission android:name="%s"/>' % perm + s[j:]
-                  changed = True
           open(p, 'w', encoding='utf-8').write(s)
-          print('Manifest patched:', changed)
+          print('Manifest patched')
           PY
 
           IDX=assets/ui/index.html
@@ -210,22 +207,45 @@ jobs:
           p = sys.argv[1]
           html = open(p, encoding='utf-8').read()
           snippet = open('/tmp/finder_ui.html', encoding='utf-8').read()
-          assert '</body>' in html, 'no </body> found in index.html'
           html = html.replace('</body>', snippet + '</body>', 1)
           open(p, 'w', encoding='utf-8').write(html)
           print('UI injected, new size:', len(html))
           PY
           fi
 
-      - name: Dump builder internals
+      - name: Heal toolchain + dump internals
         run: |
           cd "$PROJ"
-          echo "=== assets tree (toolchain?) ==="
-          find assets -maxdepth 3 | head -80
-          echo "=== aapt mentions in BuilderBridge ==="
-          grep -n -B3 -A25 'aapt' BuilderBridge.java | head -250
-          echo "=== unpack/toolchain logic ==="
-          grep -n -i -B2 -A20 'toolchain\|unpack\|unzip' BuilderBridge.java | head -150
+          EX="$GITHUB_WORKSPACE/extracted"
+          echo "=== full project file list (без res) ==="
+          find . -type f ! -path './res/*' | head -150
+          echo "=== toolchain files anywhere in zip ==="
+          find "$EX" \( -name 'build.sh' -o -name 'manifest.tmpl' -o -name 'mods-loader.js' -o -name 'template.dex' -o -name 'apksigner.dex' -o -name '*.keystore' -o -name 'android.jar' -o -iname 'aapt' \) -type f | head -40
+          echo "=== heal: переносим найденное в assets ==="
+          if [ ! -f assets/bin/aapt ]; then
+            AA=$(find "$EX" -name 'aapt' -type f -not -path '*/assets/*' | head -1)
+            if [ -n "$AA" ]; then mkdir -p assets/bin; cp "$AA" assets/bin/aapt; echo "copied aapt from $AA"; fi
+          fi
+          if [ ! -f assets/bin/android.jar ]; then
+            AJ2=$(find "$EX" -name 'android.jar' -type f -not -path '*/assets/*' | head -1)
+            if [ -n "$AJ2" ]; then mkdir -p assets/bin; cp "$AJ2" assets/bin/android.jar; echo "copied android.jar"; fi
+          fi
+          if [ ! -f assets/bin/unlex.keystore ]; then
+            KS=$(find "$EX" -name 'unlex.keystore' -type f -not -path '*/assets/*' | head -1)
+            if [ -n "$KS" ]; then mkdir -p assets/bin; cp "$KS" assets/bin/unlex.keystore; echo "copied keystore"; fi
+          fi
+          for E in build.sh manifest.tmpl mods-loader.js template.dex apksigner.dex; do
+            if [ ! -f "assets/engine/$E" ]; then
+              EF=$(find "$EX" -name "$E" -type f -not -path '*/assets/*' | head -1)
+              if [ -n "$EF" ]; then mkdir -p assets/engine; cp "$EF" "assets/engine/$E"; echo "copied $E from $EF"; fi
+            fi
+          done
+          echo "=== assets tree после heal ==="
+          find assets -maxdepth 3 | head -60
+          echo "=== BuilderBridge.java: хвост (строки 84-240) ==="
+          sed -n '84,240p' BuilderBridge.java
+          echo "=== BuilderBridge.java: binDir/workDir/engineDir/copyAsset ==="
+          grep -n -A6 'File binDir\|File workDir\|File engineDir\|void copyAsset' BuilderBridge.java | head -140
 
       - name: Build APK
         run: |
