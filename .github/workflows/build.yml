@@ -126,8 +126,27 @@ jobs:
           echo "--- addJavascriptInterface lines ---"
           grep -n 'addJavascriptInterface' MainActivity.java
 
-          grep -q 'MANAGE_EXTERNAL_STORAGE' AndroidManifest.xml || sed -i '/<manifest/a <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>' AndroidManifest.xml
-          grep -q 'READ_EXTERNAL_STORAGE' AndroidManifest.xml || sed -i '/<manifest/a <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>' AndroidManifest.xml
+          python3 - <<'PY'
+          import re
+          p = 'AndroidManifest.xml'
+          s = open(p, encoding='utf-8').read()
+          perms = [
+              'android.permission.READ_EXTERNAL_STORAGE',
+              'android.permission.MANAGE_EXTERNAL_STORAGE',
+          ]
+          changed = False
+          for perm in perms:
+              if perm not in s:
+                  i = s.find('<manifest')
+                  j = s.find('>', i) + 1
+                  assert i >= 0 and j > i, 'manifest opening tag not found'
+                  s = s[:j] + '\n    <uses-permission android:name="%s"/>' % perm + s[j:]
+                  changed = True
+          open(p, 'w', encoding='utf-8').write(s)
+          print('Manifest patched:', changed)
+          PY
+          echo "--- manifest head ---"
+          head -c 600 AndroidManifest.xml; echo
 
           IDX=assets/ui/index.html
           if ! grep -q 'id="ufab"' "$IDX"; then
