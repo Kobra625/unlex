@@ -16,12 +16,10 @@ jobs:
       - name: Accept licenses and install SDK parts
         run: |
           set -e
-          echo "ANDROID_HOME=$ANDROID_HOME"
           SDKM="$(command -v sdkmanager || true)"
           if [ -z "$SDKM" ]; then
             SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           fi
-          echo "Using sdkmanager: $SDKM"
           yes | "$SDKM" --licenses > /dev/null || true
           "$SDKM" "platforms;android-34" "build-tools;34.0.0"
 
@@ -30,6 +28,25 @@ jobs:
           unzip -o unlex-project.zip -d extracted
           PROJ=$(find extracted -maxdepth 4 -type f -name AndroidManifest.xml | head -1 | xargs dirname)
           echo "PROJ=$PROJ" >> "$GITHUB_ENV"
+
+      - name: Patch sources
+        run: |
+          set -e
+          cd "$PROJ"
+          for f in MainActivity.java BuilderBridge.java; do
+            if ! grep -q 'import android.net.Uri;' "$f"; then
+              sed -i '0,/^import /s//import android.net.Uri;\nimport /' "$f"
+            fi
+            if ! grep -q 'import android.net.Uri;' "$f"; then
+              sed -i '/^package /a import android.net.Uri;' "$f"
+            fi
+          done
+          sed -i '0,/File baseDir()/s//File baseDirFile()/' BuilderBridge.java
+          sed -i 's/baseDir()\.getAbsolutePath()/baseDirFile().getAbsolutePath()/g' BuilderBridge.java
+          echo "--- baseDir lines after patch ---"
+          grep -n 'baseDir' BuilderBridge.java || true
+          echo "--- Uri imports ---"
+          grep -n 'import android.net.Uri' MainActivity.java BuilderBridge.java || true
 
       - name: Build APK
         run: |
