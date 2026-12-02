@@ -242,7 +242,7 @@ jobs:
             F=$(find /tmp/sdktools -type f -name "$T" | head -1)
             [ -n "$F" ] && cp "$F" "assets/bin/$T"
           done
-          find /tmp/sdktools -type f -name '*.so' | while read so; do cp "$so" assets/bin/lib/; done
+          echo keep > assets/bin/lib/.keep
           cp "$ANDROID_HOME/platforms/android-34/android.jar" assets/bin/android.jar
 
           rm -rf /tmp/asdex && mkdir -p /tmp/asdex
@@ -252,25 +252,72 @@ jobs:
             cp /tmp/asdex/classes.dex assets/engine/apksigner.dex
             echo "apksigner.dex: OK"
           else
-            echo "apksigner.dex: FAIL (см. /tmp/d8.log ниже)"
+            echo "apksigner.dex: FAIL"
             tail -5 /tmp/d8.log
           fi
 
           echo "assets/bin:"
           ls -l assets/bin
 
-      - name: DUMP-START
+      - name: Make template.dex + unlex.keystore
         run: |
+          set -e
           cd "$PROJ"
-          echo "===== build.sh (полный) ====="
-          cat -n assets/engine/build.sh
-          echo "===== manifest.tmpl (полный) ====="
-          cat -n assets/engine/manifest.tmpl
-          echo "===== mods-loader.js (первые 40 строк) ====="
-          head -40 assets/engine/mods-loader.js
-          echo "===== BuilderBridge.java строки 30-83 ====="
-          sed -n '30,83p' BuilderBridge.java
-          echo "DUMP-END"
+          mkdir -p assets/engine assets/bin
+
+          cat > /tmp/TemplateActivity.java <<'EOF'
+          package com.unlex.app;
+
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+
+          public class TemplateActivity extends Activity {
+              private WebView web;
+
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  web = new WebView(this);
+                  WebSettings s = web.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setAllowFileAccess(true);
+                  s.setAllowFileAccessFromFileURLs(true);
+                  s.setAllowUniversalAccessFromFileURLs(true);
+                  s.setDomStorageEnabled(true);
+                  s.setLoadWithOverviewMode(true);
+                  s.setUseWideViewPort(true);
+                  web.setWebViewClient(new WebViewClient());
+                  web.setWebChromeClient(new WebChromeClient());
+                  setContentView(web);
+                  web.loadUrl("file:///android_asset/www/index.html");
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (web != null && web.canGoBack()) web.goBack();
+                  else super.onBackPressed();
+              }
+          }
+          EOF
+
+          AJ="$ANDROID_HOME/platforms/android-34/android.jar"
+          rm -rf /tmp/tcls /tmp/tdex && mkdir -p /tmp/tcls /tmp/tdex
+          javac --release 11 -encoding UTF-8 -classpath "$AJ" -d /tmp/tcls /tmp/TemplateActivity.java
+          "$ANDROID_HOME/build-tools/35.0.0/d8" --release --min-api 21 --lib "$AJ" \
+            --output /tmp/tdex /tmp/tcls/com/unlex/app/*.class
+          cp /tmp/tdex/classes.dex assets/engine/template.dex
+          echo "template.dex ready: $(ls -l assets/engine/template.dex)"
+
+          rm -f assets/bin/unlex.keystore
+          keytool -genkeypair -keystore assets/bin/unlex.keystore -alias unlex \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass unlex2026 -keypass unlex2026 \
+            -dname "CN=Unlex"
+          echo "unlex.keystore ready: $(ls -l assets/bin/unlex.keystore)"
 
       - name: Build APK
         run: |
