@@ -44,7 +44,7 @@ jobs:
           sed -i '0,/File baseDir()/s//File baseDirFile()/' BuilderBridge.java
           sed -i 's/baseDir()\.getAbsolutePath()/baseDirFile().getAbsolutePath()/g' BuilderBridge.java
 
-      - name: Add project finder (bridge + UI)
+      - name: Add finder + file picker (bridge + UI)
         run: |
           set -e
           cd "$PROJ"
@@ -52,9 +52,88 @@ jobs:
           PKG=$(grep -m1 '^package' MainActivity.java | sed 's/^package[[:space:]]*//; s/;.*//')
           echo "Package: $PKG"
 
+          cat > PickFileActivity.java <<'EOF'
+          package __PKG__;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.database.Cursor;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.provider.DocumentsContract;
+          import android.provider.OpenableColumns;
+
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.InputStream;
+
+          public class PickFileActivity extends Activity {
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  if (savedInstanceState == null) {
+                      Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                      i.addCategory(Intent.CATEGORY_OPENABLE);
+                      i.setType("*/*");
+                      i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                              | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                      startActivityForResult(i, 42);
+                  }
+              }
+
+              @Override
+              protected void onActivityResult(int rq, int rc, Intent data) {
+                  super.onActivityResult(rq, rc, data);
+                  SharedPreferences p = getSharedPreferences("unlex", MODE_PRIVATE);
+                  p.edit().remove("picked_err").remove("picked_dir").commit();
+                  if (rq != 42 || rc != RESULT_OK || data == null || data.getData() == null) {
+                      finish();
+                      return;
+                  }
+                  Uri uri = data.getData();
+                  try {
+                      String docId = DocumentsContract.getDocumentId(uri);
+                      if (docId.startsWith("primary:")) {
+                          String rel = docId.substring("primary:".length());
+                          File file = new File("/storage/emulated/0", rel);
+                          if (file.exists() && file.getParentFile() != null
+                                  && file.getParentFile().exists()) {
+                              p.edit().putString("picked_dir",
+                                      file.getParentFile().getAbsolutePath()).commit();
+                              finish();
+                              return;
+                          }
+                      }
+                      File dest = getExternalFilesDir(null);
+                      if (dest == null) dest = getFilesDir();
+                      File out = new File(dest, "picked");
+                      out.mkdirs();
+                      InputStream in = getContentResolver().openInputStream(uri);
+                      FileOutputStream o = new FileOutputStream(new File(out, "index.html"));
+                      byte[] buf = new byte[65536];
+                      int n;
+                      while ((n = in.read(buf)) > 0) o.write(buf, 0, n);
+                      o.close();
+                      in.close();
+                      p.edit().putString("picked_dir", out.getAbsolutePath()).commit();
+                  } catch (Throwable t) {
+                      p.edit().putString("picked_err", String.valueOf(t)).commit();
+                  }
+                  finish();
+              }
+          }
+          EOF
+          sed -i "s/__PKG__/$PKG/" PickFileActivity.java
+
           cat > ProjectFinder.java <<'EOF'
           package __PKG__;
 
+          import android.content.Context;
+          import android.content.Intent;
+          import android.os.Handler;
+          import android.os.Looper;
           import android.webkit.JavascriptInterface;
 
           import java.io.File;
@@ -64,6 +143,10 @@ jobs:
           import java.util.List;
 
           public class ProjectFinder {
+
+              private final Context ctx;
+
+              public ProjectFinder(Context c) { ctx = c; }
 
               private static String esc(String s) {
                   if (s == null) return "";
@@ -116,12 +199,39 @@ jobs:
                   sb.append(']');
                   return sb.toString();
               }
+
+              @JavascriptInterface
+              public void pick() {
+                  new Handler(Looper.getMainLooper()).post(new Runnable() {
+                      public void run() {
+                          try {
+                              Intent i = new Intent(ctx, PickFileActivity.class);
+                              i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                              ctx.startActivity(i);
+                          } catch (Throwable ignored) {}
+                      }
+                  });
+              }
+
+              @JavascriptInterface
+              public String picked() {
+                  try {
+                      return ctx.getSharedPreferences("unlex", 0).getString("picked_dir", "");
+                  } catch (Throwable t) { return ""; }
+              }
+
+              @JavascriptInterface
+              public String pickedErr() {
+                  try {
+                      return ctx.getSharedPreferences("unlex", 0).getString("picked_err", "");
+                  } catch (Throwable t) { return ""; }
+              }
           }
           EOF
           sed -i "s/__PKG__/$PKG/" ProjectFinder.java
 
-          if ! grep -q 'new ProjectFinder()' MainActivity.java; then
-            sed -i '/addJavascriptInterface(new BuilderBridge/a\        web.addJavascriptInterface(new ProjectFinder(), "Finder");' MainActivity.java
+          if ! grep -q 'new ProjectFinder(' MainActivity.java; then
+            sed -i '/addJavascriptInterface(new BuilderBridge/a\        web.addJavascriptInterface(new ProjectFinder(this), "Finder");' MainActivity.java
           fi
 
           python3 - <<'PY'
@@ -137,6 +247,9 @@ jobs:
                   j = s.find('>', i) + 1
                   assert i >= 0 and j > i, 'manifest opening tag not found'
                   s = s[:j] + '\n    <uses-permission android:name="%s"/>' % perm + s[j:]
+          if '<activity android:name="' not in s:
+              i = s.find('</application>')
+              s = s[:i] + '        <activity android:name=".PickFileActivity" android:exported="false"/>\n    ' + s[i:]
           open(p, 'w', encoding='utf-8').write(s)
           print('Manifest patched')
           PY
@@ -152,11 +265,15 @@ jobs:
           .ufitem{padding:10px;border:1px solid rgba(187,134,252,.18);border-radius:10px;margin-bottom:8px;font-size:14px;color:var(--txt)}
           .ufitem small{display:block;color:var(--dim);font-size:11px;margin-top:2px}
           .ufclose{float:right;background:none;border:none;color:var(--acc);font-size:20px}
+          #ufpick{width:100%;padding:12px;border:none;border-radius:10px;background:var(--acc);color:#1a0a2e;font-weight:700;font-size:14px;margin-bottom:10px}
+          #ufstat{font-size:12px;color:var(--dim);min-height:16px;margin-bottom:8px}
           </style>
           <button id="ufab">📂 Найти проект</button>
           <div id="ufpanel">
             <button class="ufclose" onclick="document.getElementById('ufpanel').style.display='none'">✕</button>
-            <h2>Проекты на телефоне</h2>
+            <h2>Выбрать проект</h2>
+            <button id="ufpick">📄 Выбрать файл (index.html)</button>
+            <div id="ufstat"></div>
             <input id="ufq" placeholder="поиск по имени файла">
             <div id="uflist">Загрузка…</div>
           </div>
@@ -166,9 +283,32 @@ jobs:
             var panel=document.getElementById('ufpanel');
             var list=document.getElementById('uflist');
             var q=document.getElementById('ufq');
+            var stat=document.getElementById('ufstat');
+            var pickBtn=document.getElementById('ufpick');
             var data=[];
+            var poll=null;
             fab.addEventListener('click',function(){panel.style.display='block';load();});
             q.addEventListener('input',render);
+            pickBtn.addEventListener('click',function(){
+              stat.textContent='Выберите файл index.html в системном окне…';
+              try{ if(window.Finder&&window.Finder.pick) window.Finder.pick(); }catch(e){}
+              if(poll) clearInterval(poll);
+              poll=setInterval(function(){
+                var p='';
+                try{ p=window.Finder.picked()||''; }catch(e){}
+                if(p){
+                  clearInterval(poll); poll=null;
+                  var inp=document.getElementById('WWW_DIR');
+                  if(inp){ inp.value=p; inp.dispatchEvent(new Event('input',{bubbles:true})); }
+                  stat.textContent='Проект выбран: '+p;
+                  panel.style.display='none';
+                } else {
+                  var e='';
+                  try{ e=window.Finder.pickedErr()||''; }catch(x){}
+                  if(e){ clearInterval(poll); poll=null; stat.textContent='Ошибка: '+e; }
+                }
+              },600);
+            });
             function load(){
               list.textContent='Сканирую память…';
               data=[];
@@ -211,7 +351,7 @@ jobs:
           PY
           fi
 
-      - name: Heal engine files
+      - name: Heal engine files + fix paths
         run: |
           set -e
           cd "$PROJ"
@@ -229,6 +369,32 @@ jobs:
             mkdir -p assets/engine && cp "$EF" assets/engine/mods-loader.js
           fi
 
+          echo keep > assets/bin/lib/.keep
+
+          python3 - <<'PY'
+          s = open('assets/engine/build.sh', encoding='utf-8').read()
+          s = s.replace('WORK="$1"; BIN="$2"', 'WORK="$1"; BIN="$2"; ENGINE="$BIN/../engine"')
+          for name in ('manifest.tmpl', 'mods-loader.js', 'template.dex', 'apksigner.dex'):
+              s = s.replace('"$BIN/%s"' % name, '"$ENGINE/%s"' % name)
+          open('assets/engine/build.sh', 'w', encoding='utf-8').write(s)
+          print('build.sh paths patched')
+
+          s = open('BuilderBridge.java', encoding='utf-8').read()
+          anchor = 'copyAsset("engine/mods-loader.js", new File(engineDir(), "mods-loader.js"));'
+          extra = anchor + (
+              '\n        copyAsset("engine/manifest.tmpl", new File(binDir(), "manifest.tmpl"));'
+              '\n        copyAsset("engine/mods-loader.js", new File(binDir(), "mods-loader.js"));'
+              '\n        copyAsset("engine/template.dex", new File(binDir(), "template.dex"));'
+              '\n        copyAsset("engine/apksigner.dex", new File(binDir(), "apksigner.dex"));'
+          )
+          if 'new File(binDir(), "manifest.tmpl")' not in s:
+              s = s.replace(anchor, extra)
+              open('BuilderBridge.java', 'w', encoding='utf-8').write(s)
+              print('BuilderBridge patched')
+          else:
+              print('BuilderBridge already patched')
+          PY
+
       - name: Fetch toolchain (тихо)
         run: |
           cd "$PROJ"
@@ -242,7 +408,6 @@ jobs:
             F=$(find /tmp/sdktools -type f -name "$T" | head -1)
             [ -n "$F" ] && cp "$F" "assets/bin/$T"
           done
-          echo keep > assets/bin/lib/.keep
           cp "$ANDROID_HOME/platforms/android-34/android.jar" assets/bin/android.jar
 
           rm -rf /tmp/asdex && mkdir -p /tmp/asdex
