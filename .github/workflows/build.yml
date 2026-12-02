@@ -228,70 +228,49 @@ jobs:
             EF=$(find "$EX" -name 'mods-loader.js' | head -1)
             mkdir -p assets/engine && cp "$EF" assets/engine/mods-loader.js
           fi
-          echo "=== assets tree ==="
-          find assets -maxdepth 3 | head -40
 
-      - name: Fetch on-device toolchain + dump engine
+      - name: Fetch toolchain (тихо)
         run: |
           cd "$PROJ"
           mkdir -p assets/bin/lib assets/engine
 
-          echo "=== download static aapt (aarch64) ==="
-          DL1="https://github.com/lzhiyong/android-sdk-tools/releases/download/35.0.2/android-sdk-tools-static-aarch64.zip"
-          DL2="https://github.com/lzhiyong/termux-ndk/releases/download/android-sdk/android-sdk-aarch64.zip"
-          ok=""
-          for DL in "$DL1" "$DL2"; do
-            echo "URL: $DL"
-            CODE=$(curl -sL -o /tmp/tools.zip -w '%{http_code}' "$DL" || echo CURL_FAIL)
-            SIZE=$(stat -c%s /tmp/tools.zip 2>/dev/null || echo 0)
-            echo "http code: $CODE, size: $SIZE"
-            if [ "$CODE" = "200" ] && [ "$SIZE" -gt 1000000 ]; then ok=1; break; fi
-          done
-          [ -z "$ok" ] && echo "ОБЕ ЗАГРУЗКИ ПРОВАЛИЛИСЬ"
-
+          DL="https://github.com/lzhiyong/android-sdk-tools/releases/download/35.0.2/android-sdk-tools-static-aarch64.zip"
+          curl -sL --fail "$DL" -o /tmp/tools.zip
           rm -rf /tmp/sdktools && mkdir -p /tmp/sdktools
-          unzip -o /tmp/tools.zip -d /tmp/sdktools > /dev/null 2>&1 || echo "UNZIP FAILED"
-          echo "=== sdktools files ==="
-          find /tmp/sdktools -type f | head -60
-
-          AA=$(find /tmp/sdktools -type f -name 'aapt' | head -1)
-          echo "aapt found at: ${AA:-NONE}"
-          [ -n "$AA" ] && cp "$AA" assets/bin/aapt
-          A2=$(find /tmp/sdktools -type f -name 'aapt2' | head -1)
-          [ -n "$A2" ] && cp "$A2" assets/bin/aapt2
-          ZA=$(find /tmp/sdktools -type f -name 'zipalign' | head -1)
-          [ -n "$ZA" ] && cp "$ZA" assets/bin/zipalign
+          unzip -o /tmp/tools.zip -d /tmp/sdktools > /dev/null
+          for T in aapt aapt2 zipalign aidl dexdump; do
+            F=$(find /tmp/sdktools -type f -name "$T" | head -1)
+            [ -n "$F" ] && cp "$F" "assets/bin/$T"
+          done
           find /tmp/sdktools -type f -name '*.so' | while read so; do cp "$so" assets/bin/lib/; done
-
-          echo "=== android.jar ==="
           cp "$ANDROID_HOME/platforms/android-34/android.jar" assets/bin/android.jar
 
-          echo "=== apksigner.dex (d8, вывод в существующую папку) ==="
           rm -rf /tmp/asdex && mkdir -p /tmp/asdex
           "$ANDROID_HOME/build-tools/35.0.0/d8" --release --min-api 21 --output /tmp/asdex \
-            "$ANDROID_HOME/build-tools/34.0.0/lib/apksigner.jar" || echo "D8 FAILED"
+            "$ANDROID_HOME/build-tools/34.0.0/lib/apksigner.jar" > /tmp/d8.log 2>&1 || true
           if [ -f /tmp/asdex/classes.dex ]; then
             cp /tmp/asdex/classes.dex assets/engine/apksigner.dex
-            echo "apksigner.dex ready"
+            echo "apksigner.dex: OK"
+          else
+            echo "apksigner.dex: FAIL (см. /tmp/d8.log ниже)"
+            tail -5 /tmp/d8.log
           fi
 
-          echo "=== assets/bin listing ==="
+          echo "assets/bin:"
           ls -l assets/bin
-          echo "=== assets/bin/lib ==="
-          ls -l assets/bin/lib | head -20
 
-          echo "=== engine/build.sh: строки 1-70 ==="
-          sed -n '1,70p' assets/engine/build.sh
-          echo "=== engine/build.sh: строки 150-260 (хвост) ==="
-          sed -n '150,260p' assets/engine/build.sh
-          echo "=== engine/manifest.tmpl (полный) ==="
-          cat assets/engine/manifest.tmpl || echo "нет файла"
-          echo "=== BuilderBridge.java строки 1-83 ==="
-          sed -n '1,83p' BuilderBridge.java
-          echo "=== ensureToolchain ==="
-          grep -n -A60 'ensureToolchain' BuilderBridge.java | head -140
-          echo "=== template.dex / keystore / chmod / exec ==="
-          grep -n -B2 -A15 'template.dex\|unlex.keystore\|setExecutable\|Runtime.getRuntime\|ProcessBuilder' BuilderBridge.java | head -160
+      - name: DUMP-START
+        run: |
+          cd "$PROJ"
+          echo "===== build.sh (полный) ====="
+          cat -n assets/engine/build.sh
+          echo "===== manifest.tmpl (полный) ====="
+          cat -n assets/engine/manifest.tmpl
+          echo "===== mods-loader.js (первые 40 строк) ====="
+          head -40 assets/engine/mods-loader.js
+          echo "===== BuilderBridge.java строки 30-83 ====="
+          sed -n '30,83p' BuilderBridge.java
+          echo "DUMP-END"
 
       - name: Build APK
         run: |
