@@ -57,7 +57,7 @@ jobs:
               j = s.find('>', i) + 1
               s = s[:j] + '\n    <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="28"/>' + s[j:]
           open(p, 'w', encoding='utf-8').write(s)
-          print('uses-sdk set: minSdk 21, targetSdk 28 (для запуска aapt на устройстве)')
+          print('uses-sdk: minSdk 21, targetSdk 28')
           PY
 
       - name: Add finder + file picker (bridge + UI)
@@ -277,11 +277,13 @@ jobs:
                   j = s.find('>', i) + 1
                   assert i >= 0 and j > i, 'manifest opening tag not found'
                   s = s[:j] + '\n    <uses-permission android:name="%s"/>' % perm + s[j:]
+          if 'extractNativeLibs' not in s:
+              s = s.replace('<application', '<application\n        android:extractNativeLibs="true"', 1)
           if '.PickFileActivity' not in s:
               i = s.find('</application>')
               s = s[:i] + '        <activity android:name=".PickFileActivity" android:exported="false"/>\n    ' + s[i:]
           open(p, 'w', encoding='utf-8').write(s)
-          print('Manifest patched')
+          print('Manifest patched (perms, extractNativeLibs, PickFileActivity)')
           PY
 
           IDX=assets/ui/index.html
@@ -404,6 +406,8 @@ jobs:
           python3 - <<'PY'
           s = open('assets/engine/build.sh', encoding='utf-8').read()
           s = s.replace('WORK="$1"; BIN="$2"', 'WORK="$1"; BIN="$2"; ENGINE="$BIN/../engine"')
+          s = s.replace('AAPT="$BIN/aapt"',
+              'if [ -n "$NATIVE_DIR" ] && [ -f "$NATIVE_DIR/libaapt.so" ]; then AAPT="$NATIVE_DIR/libaapt.so"; fi')
           for name in ('manifest.tmpl', 'mods-loader.js', 'template.dex', 'apksigner.dex'):
               s = s.replace('"$BIN/%s"' % name, '"$ENGINE/%s"' % name)
           open('assets/engine/build.sh', 'w', encoding='utf-8').write(s)
@@ -419,10 +423,19 @@ jobs:
           )
           if 'new File(binDir(), "manifest.tmpl")' not in s:
               s = s.replace(anchor, extra)
-              open('BuilderBridge.java', 'w', encoding='utf-8').write(s)
-              print('BuilderBridge patched')
+              print('BuilderBridge patched: engine files also go to bin')
           else:
               print('BuilderBridge already patched')
+          if 'NATIVE_DIR' not in s:
+              lines = s.splitlines(True)
+              out = []
+              for ln in lines:
+                  out.append(ln)
+                  if "SLUG='" in ln:
+                      out.append('        sb.append("NATIVE_DIR=\'").append(ctx.getApplicationInfo().nativeLibraryDir).append("\'\\n");\n')
+              s = ''.join(out)
+              print('BuilderBridge patched: NATIVE_DIR in config.sh')
+          open('BuilderBridge.java', 'w', encoding='utf-8').write(s)
           PY
 
       - name: Fetch toolchain (тихо)
@@ -534,6 +547,10 @@ jobs:
           jar cf /tmp/classes.jar -C classes .
           "$D8" --release --min-api 21 --lib "$AJ" --output /tmp/dex /tmp/classes.jar
           (cd /tmp/dex && zip -q /tmp/app-unsigned.apk classes.dex)
+          mkdir -p /tmp/jni/lib/arm64-v8a
+          cp assets/bin/aapt /tmp/jni/lib/arm64-v8a/libaapt.so
+          (cd /tmp/jni && zip -q /tmp/app-unsigned.apk lib/arm64-v8a/libaapt.so)
+          echo "aapt упакован как libaapt.so (запускаемый из nativeLibraryDir)"
           keytool -genkeypair -keystore /tmp/debug.keystore -alias debug \
             -keyalg RSA -keysize 2048 -validity 10000 \
             -storepass android -keypass android -dname "CN=Unlex Debug"
