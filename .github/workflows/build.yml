@@ -410,8 +410,13 @@ jobs:
               'if [ -n "$NATIVE_DIR" ] && [ -f "$NATIVE_DIR/libaapt.so" ]; then AAPT="$NATIVE_DIR/libaapt.so"; fi')
           for name in ('manifest.tmpl', 'mods-loader.js', 'template.dex', 'apksigner.dex'):
               s = s.replace('"$BIN/%s"' % name, '"$ENGINE/%s"' % name)
+          s = s.replace(
+              'echo "[движок] иконки нет — будет заглушка из res шаблона"',
+              'mkdir -p "$OUT/res/mipmap" && cp "$ENGINE/default_icon.png" "$OUT/res/mipmap/ic_launcher.png"')
+          s = s.replace('"$AAPT" add "$OUT/unsigned.apk" classes.dex',
+                        '(cd "$WORK" && "$AAPT" add "$OUT/unsigned.apk" classes.dex)')
           open('assets/engine/build.sh', 'w', encoding='utf-8').write(s)
-          print('build.sh paths patched')
+          print('build.sh fully patched: paths, libaapt.so, default icon, aapt add cwd')
 
           s = open('BuilderBridge.java', encoding='utf-8').read()
           anchor = 'copyAsset("engine/mods-loader.js", new File(engineDir(), "mods-loader.js"));'
@@ -467,7 +472,7 @@ jobs:
           echo "assets/bin:"
           ls -l assets/bin
 
-      - name: Make template.dex + unlex.keystore
+      - name: Make template.dex + unlex.keystore + default icon
         run: |
           set -e
           cd "$PROJ"
@@ -526,6 +531,32 @@ jobs:
             -storepass unlex2026 -keypass unlex2026 \
             -dname "CN=Unlex"
           echo "unlex.keystore ready: $(ls -l assets/bin/unlex.keystore)"
+
+          python3 - <<'PY'
+          import struct, zlib
+          W = H = 48
+          ACC = (187,134,252); BG = (26,10,46)
+          def rm(x,y,r):
+              dx=min(x,W-1-x); dy=min(y,H-1-y)
+              return dx>=r or dy>=r or (dx*dx+dy*dy)<=r*r
+          rows=[]
+          for y in range(H):
+              row=bytearray([0])
+              for x in range(W):
+                  if rm(x,y,10):
+                      row += bytes(ACC if rm(x, y, 8) else BG)+bytes([255])
+                  else:
+                      row += bytes([0,0,0,0])
+              rows.append(bytes(row))
+          def chunk(t,d):
+              return struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff)
+          png=(b'\x89PNG\r\n\x1a\n'
+               +chunk(b'IHDR',struct.pack('>IIBBBBB',W,H,8,6,0,0,0))
+               +chunk(b'IDAT',zlib.compress(b''.join(rows),9))
+               +chunk(b'IEND',b''))
+          open('assets/engine/default_icon.png','wb').write(png)
+          print('default_icon.png ready:', len(png), 'bytes')
+          PY
 
       - name: Build APK
         run: |
