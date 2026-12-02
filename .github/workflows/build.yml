@@ -425,10 +425,11 @@ jobs:
               '\n        copyAsset("engine/mods-loader.js", new File(binDir(), "mods-loader.js"));'
               '\n        copyAsset("engine/template.dex", new File(binDir(), "template.dex"));'
               '\n        copyAsset("engine/apksigner.dex", new File(binDir(), "apksigner.dex"));'
+              '\n        copyAsset("bin/unlex.keystore", new File(binDir(), "unlex.keystore"));'
           )
-          if 'new File(binDir(), "manifest.tmpl")' not in s:
+          if 'unlex.keystore' not in s:
               s = s.replace(anchor, extra)
-              print('BuilderBridge patched: engine files also go to bin')
+              print('BuilderBridge patched: engine files + keystore go to bin')
           else:
               print('BuilderBridge already patched')
           if 'NATIVE_DIR' not in s:
