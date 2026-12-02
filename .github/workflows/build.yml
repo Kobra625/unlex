@@ -58,11 +58,9 @@ jobs:
           import android.app.Activity;
           import android.content.Intent;
           import android.content.SharedPreferences;
-          import android.database.Cursor;
           import android.net.Uri;
           import android.os.Bundle;
           import android.provider.DocumentsContract;
-          import android.provider.OpenableColumns;
 
           import java.io.File;
           import java.io.FileOutputStream;
@@ -247,7 +245,7 @@ jobs:
                   j = s.find('>', i) + 1
                   assert i >= 0 and j > i, 'manifest opening tag not found'
                   s = s[:j] + '\n    <uses-permission android:name="%s"/>' % perm + s[j:]
-          if '<activity android:name="' not in s:
+          if '.PickFileActivity' not in s:
               i = s.find('</application>')
               s = s[:i] + '        <activity android:name=".PickFileActivity" android:exported="false"/>\n    ' + s[i:]
           open(p, 'w', encoding='utf-8').write(s)
@@ -369,7 +367,7 @@ jobs:
             mkdir -p assets/engine && cp "$EF" assets/engine/mods-loader.js
           fi
 
-          echo keep > assets/bin/lib/.keep
+          mkdir -p assets/bin/lib && echo keep > assets/bin/lib/.keep
 
           python3 - <<'PY'
           s = open('assets/engine/build.sh', encoding='utf-8').read()
