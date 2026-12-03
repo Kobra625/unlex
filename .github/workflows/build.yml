@@ -415,71 +415,49 @@ jobs:
               'mkdir -p "$OUT/res/mipmap" && cp "$ENGINE/default_icon.png" "$OUT/res/mipmap/ic_launcher.png"')
           s = s.replace('"$AAPT" add "$OUT/unsigned.apk" classes.dex',
                         '(cd "$WORK" && "$AAPT" add "$OUT/unsigned.apk" classes.dex)')
+          # вычистить старые версии страховки (между маркерами)
+          while '# UNLEX_WWW_GUARD' in s:
+              i = s.find('# UNLEX_WWW_GUARD')
+              j = s.find('# UNLEX_WWW_GUARD_END', i)
+              if j == -1:
+                  s = s[:i]
+                  break
+              s = s[:i] + s[j + len('# UNLEX_WWW_GUARD_END'):]
           open('assets/engine/build.sh', 'w', encoding='utf-8').write(s)
-          print('build.sh fully patched: paths, libaapt.so, default icon, aapt add cwd')
+          print('build.sh patched: paths, libaapt.so, icon, aapt add cwd, old WWW guards stripped')
           PY
 
           python3 - <<'PY'
-          import re
           p = 'assets/engine/build.sh'
           s2 = open(p, encoding='utf-8').read()
-          if 'UNLEX_WWW_GUARD' in s2:
-              # удалить старую версию страховки, поставить усиленную
-              lines2 = s2.splitlines(True)
-              out2 = []
-              skip = 0
-              for ln in lines2:
-                  if skip > 0:
-                      if ln.startswith('# UNLEX_WWW_GUARD_END'):
-                          skip = 0
-                      continue
-                  if 'UNLEX_WWW_GUARD' in ln:
-                      skip = 1
-                      out2.append(ln)
-                      continue
-                  out2.append(ln)
-              s2 = ''.join(out2)
-              print('old WWW guard stripped, rewriting')
+          guard = (
+              '# UNLEX_WWW_GUARD\n'
+              'ADIR="$OUT/assets"\n'
+              'mkdir -p "$ADIR/www"\n'
+              'if [ ! -f "$ADIR/www/index.html" ]; then\n'
+              '  find "$OUT" "$WORK" -maxdepth 3 -type f \\( -name "*.html" -o -name "*.htm" \\) 2>/dev/null > /tmp/unlex_htmls.txt\n'
+              '  BEST=""; BESTSZ=0\n'
+              '  while IFS= read -r f; do\n'
+              '    [ -f "$f" ] || continue\n'
+              '    SZ=$(wc -c < "$f" 2>/dev/null || echo 0)\n'
+              '    if [ "$SZ" -gt "$BESTSZ" ]; then BEST="$f"; BESTSZ=$SZ; fi\n'
+              '  done < /tmp/unlex_htmls.txt\n'
+              '  if [ -n "$BEST" ]; then\n'
+              '    echo "[движок] index.html восстановлен из $BEST (самый большой HTML, $BESTSZ байт)"\n'
+              '    cp "$BEST" "$ADIR/www/index.html"\n'
+              '    BDIR=$(dirname "$BEST")\n'
+              '    ls -A "$BDIR" 2>/dev/null | while IFS= read -r b; do\n'
+              '      case "$b" in *.html|*.htm) continue ;; esac\n'
+              '      [ -e "$BDIR/$b" ] && cp -r "$BDIR/$b" "$ADIR/www/" 2>/dev/null\n'
+              '    done\n'
+              '  else\n'
+              '    echo "[предупреждение] HTML не найден ни в одном известном месте — сайт не вшился"\n'
+              '  fi\n'
+              'fi\n'
+              '# UNLEX_WWW_GUARD_END\n'
+          )
           if 'UNLEX_WWW_GUARD' not in s2:
               lines2 = s2.splitlines(True)
-              aapt_idx = None
-              for i, ln in enumerate(lines2):
-                  if '"$AAPT"' in ln and 'package' in ln:
-                      aapt_idx = i
-                      break
-              guard = (
-                  '# UNLEX_WWW_GUARD\n'
-                  'ADIR="$OUT/assets"\n'
-                  'mkdir -p "$ADIR/www"\n'
-                  'if [ ! -f "$ADIR/www/index.html" ]; then\n'
-                  '  SRC=""\n'
-                  '  if [ -d "$ADIR/www" ] && ls "$ADIR/www"/* >/dev/null 2>&1 && [ "$(ls -A "$ADIR/www" | grep -v "^www$")" ]; then\n'
-                  '    if [ -f "$ADIR/www/index.html" ]; then SRC="";\n'
-                  '    else SRC="$ADIR/www"; fi\n'
-                  '  fi\n'
-                  '  if [ -z "$SRC" ]; then\n'
-                  '    BEST=$(find "$OUT" "$WORK" -maxdepth 3 -type f \\( -name "*.html" -o -name "*.htm" \\) 2>/dev/null | xargs -r ls -S 2>/dev/null | head -1)\n'
-                  '    if [ -n "$BEST" ]; then\n'
-                  '      echo "[движок] index.html восстановлен из $BEST (самый большой HTML)"\n'
-                  '      cp "$BEST" "$ADIR/www/index.html"\n'
-                  '      BDIR=$(dirname "$BEST")\n'
-                  '      for f in "$BDIR"/*; do\n'
-                  '        b=${f##*/}\n'
-                  '        case "$b" in *.html|*.htm) ;; *) [ -e "$f" ] && cp -r "$f" "$ADIR/www/" 2>/dev/null ;; esac\n'
-                  '      done\n'
-                  '      SRC=""\n'
-                  '    fi\n'
-                  '  fi\n'
-                  '  if [ -n "$SRC" ]; then\n'
-                  '    echo "[движок] сайт найден в $SRC — раскладываю в assets/www"\n'
-                  '    cp -r "$SRC/." "$ADIR/www/"\n'
-                  '  fi\n'
-                  '  if [ ! -f "$ADIR/www/index.html" ]; then\n'
-                  '    echo "[предупреждение] HTML не найден ни в одном известном месте — сайт не вшился"\n'
-                  '  fi\n'
-                  'fi\n'
-                  '# UNLEX_WWW_GUARD_END\n'
-              )
               out2 = []
               done2 = False
               for ln in lines2:
@@ -491,7 +469,7 @@ jobs:
                   out2.append(guard)
               s2 = ''.join(out2)
               open(p, 'w', encoding='utf-8').write(s2)
-              print('WWW guard v2 added (biggest-HTML heuristic)')
+              print('WWW guard v3 added (space-safe, biggest-HTML)')
           else:
               print('WWW guard already present')
           PY
