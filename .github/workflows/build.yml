@@ -801,6 +801,20 @@ jobs:
                   return best;
               }
 
+              private void exitFullscreen() {
+                  if (customView == null) return;
+                  getWindow().clearFlags(
+                          WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                  setContentView(web);
+                  View v = customView;
+                  customView = null;
+                  if (customViewCallback != null) {
+                      customViewCallback.onCustomViewHidden();
+                      customViewCallback = null;
+                  }
+                  if (v != null) v.setVisibility(View.GONE);
+              }
+
               @Override
               public void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
@@ -855,17 +869,7 @@ jobs:
 
                       @Override
                       public void onHideCustomView() {
-                          if (customView == null) return;
-                          getWindow().clearFlags(
-                                  WindowManager.LayoutParams.FLAG_FULLSCREEN);
-                          setContentView(web);
-                          View v = customView;
-                          customView = null;
-                          if (customViewCallback != null) {
-                              customViewCallback.onCustomViewHidden();
-                              customViewCallback = null;
-                          }
-                          if (v != null) v.setVisibility(View.GONE);
+                          exitFullscreen();
                       }
                   });
                   setContentView(web);
@@ -906,7 +910,7 @@ jobs:
               @Override
               public void onBackPressed() {
                   if (customView != null) {
-                      onHideCustomView();
+                      exitFullscreen();
                       return;
                   }
                   if (web != null && web.canGoBack()) web.goBack();
