@@ -417,7 +417,72 @@ jobs:
                         '(cd "$WORK" && "$AAPT" add "$OUT/unsigned.apk" classes.dex)')
           open('assets/engine/build.sh', 'w', encoding='utf-8').write(s)
           print('build.sh fully patched: paths, libaapt.so, default icon, aapt add cwd')
+          PY
 
+          python3 - <<'PY'
+          import re
+          p = 'assets/engine/build.sh'
+          s2 = open(p, encoding='utf-8').read()
+          if 'UNLEX_WWW_GUARD' not in s2:
+              lines2 = s2.splitlines(True)
+              aapt_arg = None
+              aapt_idx = None
+              for i, ln in enumerate(lines2):
+                  if '"$AAPT"' in ln and 'package' in ln:
+                      aapt_idx = i
+                      m = re.search(r'-A\s+(?:"([^"]+)"|(\S+))', ln)
+                      if m:
+                          aapt_arg = m.group(1) or m.group(2)
+                      break
+              adir = None
+              if aapt_arg:
+                  adir = aapt_arg if aapt_arg.startswith('"') else '"%s"' % aapt_arg
+              else:
+                  adir = '"$OUT/assets"'
+                  if aapt_idx is not None:
+                      lines2[aapt_idx] = lines2[aapt_idx].replace(
+                          'package', 'package -A "$OUT/assets"', 1)
+                      s2 = ''.join(lines2)
+              guard = (
+                  '# UNLEX_WWW_GUARD\n'
+                  'ADIR=%s\n' % adir +
+                  'mkdir -p "$ADIR/www"\n'
+                  'if [ ! -f "$ADIR/www/index.html" ]; then\n'
+                  '  SRC=""\n'
+                  '  if [ -f "$ADIR/index.html" ]; then SRC="$ADIR";\n'
+                  '  elif [ -f "$OUT/assets/index.html" ]; then SRC="$OUT/assets";\n'
+                  '  elif [ -f "$OUT/www/index.html" ]; then SRC="$OUT/www";\n'
+                  '  elif [ -f "$WORK/site/index.html" ]; then SRC="$WORK/site";\n'
+                  '  elif [ -f "$WORK/www/index.html" ]; then SRC="$WORK/www"; fi\n'
+                  '  if [ -n "$SRC" ]; then\n'
+                  '    echo "[движок] сайт найден в $SRC — раскладываю в assets/www"\n'
+                  '    if [ "$SRC" = "$ADIR" ]; then\n'
+                  '      for f in "$ADIR"/*; do b=${f##*/}; [ "$b" = www ] && continue; cp -r "$f" "$ADIR/www/" 2>/dev/null; done\n'
+                  '    else\n'
+                  '      cp -r "$SRC/." "$ADIR/www/"\n'
+                  '    fi\n'
+                  '  else\n'
+                  '    echo "[предупреждение] index.html не найден в assets — сайт не вшился"\n'
+                  '  fi\n'
+                  'fi\n'
+              )
+              out2 = []
+              done2 = False
+              for ln in s2.splitlines(True):
+                  out2.append(ln)
+                  if not done2 and '[движок] моды' in ln:
+                      out2.append(guard)
+                      done2 = True
+              if not done2:
+                  out2.append(guard)
+              s2 = ''.join(out2)
+              open(p, 'w', encoding='utf-8').write(s2)
+              print('WWW guard added; assets dir:', adir)
+          else:
+              print('WWW guard already present')
+          PY
+
+          python3 - <<'PY'
           s = open('BuilderBridge.java', encoding='utf-8').read()
           anchor = 'copyAsset("engine/mods-loader.js", new File(engineDir(), "mods-loader.js"));'
           extra = anchor + (
@@ -562,13 +627,13 @@ jobs:
           b64 = base64.b64encode(ks).decode()
           p = 'assets/engine/build.sh'
           s = open(p, encoding='utf-8').read()
-          if 'UNLEX_KS_EMBEDDED' not in s:
+          if 'UNLEX_KS_EMBEDDED_B64' not in s:
               inject = (
                   'ENGINE="$BIN/../engine"\n'
                   'if [ ! -f "$BIN/unlex.keystore" ]; then\n'
-                  '  printf %s "UNLEX_KS_EMBEDDED" | base64 -d > "$BIN/unlex.keystore" && echo "[движок] ключ подписи восстановлен из скрипта"\n'
+                  '  printf %s "UNLEX_KS_EMBEDDED_B64" | base64 -d > "$BIN/unlex.keystore" && echo "[движок] ключ подписи восстановлен из скрипта"\n'
                   'fi'
-              ).replace('UNLEX_KS_EMBEDDED', b64)
+              ).replace('UNLEX_KS_EMBEDDED_B64', b64)
               s = s.replace('ENGINE="$BIN/../engine"', inject, 1)
               open(p, 'w', encoding='utf-8').write(s)
               print('keystore embedded into build.sh:', len(b64), 'chars')
