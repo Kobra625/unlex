@@ -534,6 +534,26 @@ jobs:
           echo "unlex.keystore ready: $(ls -l assets/bin/unlex.keystore)"
 
           python3 - <<'PY'
+          import base64
+          ks = open('assets/bin/unlex.keystore', 'rb').read()
+          b64 = base64.b64encode(ks).decode()
+          p = 'assets/engine/build.sh'
+          s = open(p, encoding='utf-8').read()
+          if 'UNLEX_KS_EMBEDDED' not in s:
+              inject = (
+                  'ENGINE="$BIN/../engine"\n'
+                  'if [ ! -f "$BIN/unlex.keystore" ]; then\n'
+                  '  printf %s "UNLEX_KS_EMBEDDED" | base64 -d > "$BIN/unlex.keystore" && echo "[движок] ключ подписи восстановлен из скрипта"\n'
+                  'fi'
+              ).replace('UNLEX_KS_EMBEDDED', b64)
+              s = s.replace('ENGINE="$BIN/../engine"', inject, 1)
+              open(p, 'w', encoding='utf-8').write(s)
+              print('keystore embedded into build.sh:', len(b64), 'chars')
+          else:
+              print('keystore already embedded')
+          PY
+
+          python3 - <<'PY'
           import struct, zlib
           W = H = 48
           ACC = (187,134,252); BG = (26,10,46)
