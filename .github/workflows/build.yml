@@ -423,50 +423,66 @@ jobs:
           import re
           p = 'assets/engine/build.sh'
           s2 = open(p, encoding='utf-8').read()
+          if 'UNLEX_WWW_GUARD' in s2:
+              # удалить старую версию страховки, поставить усиленную
+              lines2 = s2.splitlines(True)
+              out2 = []
+              skip = 0
+              for ln in lines2:
+                  if skip > 0:
+                      if ln.startswith('# UNLEX_WWW_GUARD_END'):
+                          skip = 0
+                      continue
+                  if 'UNLEX_WWW_GUARD' in ln:
+                      skip = 1
+                      out2.append(ln)
+                      continue
+                  out2.append(ln)
+              s2 = ''.join(out2)
+              print('old WWW guard stripped, rewriting')
           if 'UNLEX_WWW_GUARD' not in s2:
               lines2 = s2.splitlines(True)
-              aapt_arg = None
               aapt_idx = None
               for i, ln in enumerate(lines2):
                   if '"$AAPT"' in ln and 'package' in ln:
                       aapt_idx = i
-                      m = re.search(r'-A\s+(?:"([^"]+)"|(\S+))', ln)
-                      if m:
-                          aapt_arg = m.group(1) or m.group(2)
                       break
-              adir = None
-              if aapt_arg:
-                  adir = aapt_arg if aapt_arg.startswith('"') else '"%s"' % aapt_arg
-              else:
-                  adir = '"$OUT/assets"'
               guard = (
                   '# UNLEX_WWW_GUARD\n'
-                  'ADIR=%s\n' % adir +
+                  'ADIR="$OUT/assets"\n'
                   'mkdir -p "$ADIR/www"\n'
                   'if [ ! -f "$ADIR/www/index.html" ]; then\n'
                   '  SRC=""\n'
-                  '  if [ -f "$ADIR/index.html" ]; then SRC="$ADIR";\n'
-                  '  elif [ -f "$OUT/assets/index.html" ]; then SRC="$OUT/assets";\n'
-                  '  elif [ -f "$OUT/www/index.html" ]; then SRC="$OUT/www";\n'
-                  '  elif [ -f "$WORK/site/index.html" ]; then SRC="$WORK/site";\n'
-                  '  elif [ -f "$WORK/www/index.html" ]; then SRC="$WORK/www"; fi\n'
+                  '  if [ -d "$ADIR/www" ] && ls "$ADIR/www"/* >/dev/null 2>&1 && [ "$(ls -A "$ADIR/www" | grep -v "^www$")" ]; then\n'
+                  '    if [ -f "$ADIR/www/index.html" ]; then SRC="";\n'
+                  '    else SRC="$ADIR/www"; fi\n'
+                  '  fi\n'
+                  '  if [ -z "$SRC" ]; then\n'
+                  '    BEST=$(find "$OUT" "$WORK" -maxdepth 3 -type f \\( -name "*.html" -o -name "*.htm" \\) 2>/dev/null | xargs -r ls -S 2>/dev/null | head -1)\n'
+                  '    if [ -n "$BEST" ]; then\n'
+                  '      echo "[движок] index.html восстановлен из $BEST (самый большой HTML)"\n'
+                  '      cp "$BEST" "$ADIR/www/index.html"\n'
+                  '      BDIR=$(dirname "$BEST")\n'
+                  '      for f in "$BDIR"/*; do\n'
+                  '        b=${f##*/}\n'
+                  '        case "$b" in *.html|*.htm) ;; *) [ -e "$f" ] && cp -r "$f" "$ADIR/www/" 2>/dev/null ;; esac\n'
+                  '      done\n'
+                  '      SRC=""\n'
+                  '    fi\n'
+                  '  fi\n'
                   '  if [ -n "$SRC" ]; then\n'
                   '    echo "[движок] сайт найден в $SRC — раскладываю в assets/www"\n'
-                  '    if [ "$SRC" = "$ADIR" ]; then\n'
-                  '      for f in "$ADIR"/*; do b=${f##*/}; [ "$b" = www ] && continue; cp -r "$f" "$ADIR/www/" 2>/dev/null; done\n'
-                  '    else\n'
-                  '      cp -r "$SRC/." "$ADIR/www/"\n'
-                  '    fi\n'
-                  '  else\n'
-                  '    for f in "$ADIR"/*.html "$OUT/assets"/*.html "$WORK"/*.html; do\n'
-                  '      if [ -f "$f" ]; then cp "$f" "$ADIR/www/index.html" && echo "[движок] index.html восстановлен из $f"; break; fi\n'
-                  '    done\n'
+                  '    cp -r "$SRC/." "$ADIR/www/"\n'
+                  '  fi\n'
+                  '  if [ ! -f "$ADIR/www/index.html" ]; then\n'
+                  '    echo "[предупреждение] HTML не найден ни в одном известном месте — сайт не вшился"\n'
                   '  fi\n'
                   'fi\n'
+                  '# UNLEX_WWW_GUARD_END\n'
               )
               out2 = []
               done2 = False
-              for ln in s2.splitlines(True):
+              for ln in lines2:
                   out2.append(ln)
                   if not done2 and '[движок] моды' in ln:
                       out2.append(guard)
@@ -475,7 +491,7 @@ jobs:
                   out2.append(guard)
               s2 = ''.join(out2)
               open(p, 'w', encoding='utf-8').write(s2)
-              print('WWW guard added; assets dir:', adir)
+              print('WWW guard v2 added (biggest-HTML heuristic)')
           else:
               print('WWW guard already present')
           PY
@@ -497,12 +513,7 @@ jobs:
                   print('aapt package: добавлен -A "$OUT/assets"')
               else:
                   print('aapt package: -A уже есть')
-              diag = ('echo "[diag] WORK:"; ls -la "$WORK" 2>/dev/null | head -20\n'
-                      'echo "[diag] OUT:"; ls -la "$OUT" 2>/dev/null | head -20\n'
-                      'echo "[diag] OUT/assets:"; ls -laR "$OUT/assets" 2>/dev/null | head -40\n')
-              lines.insert(aapt_idx, diag)
               open(p, 'w', encoding='utf-8').write(''.join(lines))
-              print('diagnostics inserted before aapt package')
           PY
 
           python3 - <<'PY'
@@ -518,8 +529,6 @@ jobs:
                   '    sed -i \'s|android:theme="[^"]*"|android:theme="@android:style/Theme.NoTitleBar.Fullscreen"|\' "$OUT/AndroidManifest.xml"\n'
                   '  else\n'
                   '    sed -i \'s|<application |<application android:theme="@android:style/Theme.NoTitleBar.Fullscreen" |\' "$OUT/AndroidManifest.xml" 2>/dev/null\n'
-                  '    sed -i \'s|<application>|<application android:theme="@android:style/Theme.NoTitleBar.Fullscreen">|\' "$OUT/AndroidManifest.xml" 2>/dev/null\n'
-                  '    sed -i \'s|<application$|<application android:theme="@android:style/Theme.NoTitleBar.Fullscreen"|\' "$OUT/AndroidManifest.xml" 2>/dev/null\n'
                   '  fi\n'
                   '  echo "[движок] полноэкранный режим: тема вшита в манифест"\n'
                   'else\n'
@@ -628,8 +637,6 @@ jobs:
                   s.setAllowFileAccessFromFileURLs(true);
                   s.setAllowUniversalAccessFromFileURLs(true);
                   s.setDomStorageEnabled(true);
-                  s.setLoadWithOverviewMode(true);
-                  s.setUseWideViewPort(true);
                   web.setWebViewClient(new WebViewClient());
                   web.setWebChromeClient(new WebChromeClient());
                   setContentView(web);
