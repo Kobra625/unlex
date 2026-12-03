@@ -763,6 +763,8 @@ jobs:
           import android.content.Intent;
           import android.net.Uri;
           import android.os.Bundle;
+          import android.view.View;
+          import android.view.WindowManager;
           import android.webkit.ValueCallback;
           import android.webkit.WebChromeClient;
           import android.webkit.WebSettings;
@@ -773,6 +775,8 @@ jobs:
 
           public class TemplateActivity extends Activity {
               private WebView web;
+              private View customView;
+              private WebChromeClient.CustomViewCallback customViewCallback;
               private ValueCallback<Uri[]> filePathCallback;
 
               private String pickPage() {
@@ -807,6 +811,7 @@ jobs:
                   s.setAllowFileAccessFromFileURLs(true);
                   s.setAllowUniversalAccessFromFileURLs(true);
                   s.setDomStorageEnabled(true);
+                  s.setMediaPlaybackRequiresUserGesture(false);
                   web.setWebViewClient(new WebViewClient());
                   web.setWebChromeClient(new WebChromeClient() {
                       @Override
@@ -822,7 +827,7 @@ jobs:
                               i.setType("*/*");
                               i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                               if (params != null && params.getMode()
-                                      == FileChooserParams.FILE_CHOOSER_MODE_OPEN_MULTIPLE) {
+                                      == FileChooserParams.MODE_OPEN_MULTIPLE) {
                                   i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
                               }
                               startActivityForResult(
@@ -832,6 +837,35 @@ jobs:
                               filePathCallback = null;
                               return false;
                           }
+                      }
+
+                      @Override
+                      public void onShowCustomView(View view,
+                                                   WebChromeClient.CustomViewCallback callback) {
+                          if (customView != null) {
+                              callback.onCustomViewHidden();
+                              return;
+                          }
+                          customView = view;
+                          customViewCallback = callback;
+                          getWindow().addFlags(
+                                  WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                          setContentView(view);
+                      }
+
+                      @Override
+                      public void onHideCustomView() {
+                          if (customView == null) return;
+                          getWindow().clearFlags(
+                                  WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                          setContentView(web);
+                          View v = customView;
+                          customView = null;
+                          if (customViewCallback != null) {
+                              customViewCallback.onCustomViewHidden();
+                              customViewCallback = null;
+                          }
+                          if (v != null) v.setVisibility(View.GONE);
                       }
                   });
                   setContentView(web);
@@ -871,6 +905,10 @@ jobs:
 
               @Override
               public void onBackPressed() {
+                  if (customView != null) {
+                      onHideCustomView();
+                      return;
+                  }
                   if (web != null && web.canGoBack()) web.goBack();
                   else super.onBackPressed();
               }
@@ -883,7 +921,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/d8" --release --min-api 21 --lib "$AJ" \
             --output /tmp/tdex /tmp/tcls/com/unlex/app/*.class
           cp /tmp/tdex/classes.dex assets/engine/template.dex
-          echo "template.dex ready (open chooser + page scanner): $(ls -l assets/engine/template.dex)"
+          echo "template.dex ready (chooser + fullscreen video + page scanner): $(ls -l assets/engine/template.dex)"
 
           python3 - <<'PY'
           import re
