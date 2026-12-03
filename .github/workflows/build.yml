@@ -526,12 +526,35 @@ jobs:
           cp /tmp/tdex/classes.dex assets/engine/template.dex
           echo "template.dex ready: $(ls -l assets/engine/template.dex)"
 
+          python3 - <<'PY'
+          import re
+          p = 'assets/engine/build.sh'
+          s = open(p, encoding='utf-8').read()
+          patched = False
+          lines = s.splitlines(True)
+          for i, ln in enumerate(lines):
+              if 'ApkSignerTool' in ln and re.search(r'\bsign\b', ln):
+                  lines[i] = re.sub(r'\bsign\b', 'sign --ks-type PKCS12', ln, count=1)
+                  patched = True
+                  break
+          if not patched:
+              for i, ln in enumerate(lines):
+                  if 'unlex.keystore' in ln and '--ks ' in ln:
+                      lines[i] = ln.replace('--ks ', '--ks-type PKCS12 --ks ', 1)
+                      patched = True
+                      break
+          s = ''.join(lines)
+          open(p, 'w', encoding='utf-8').write(s)
+          print('sign invocation patched with --ks-type PKCS12:', patched)
+          PY
+
           rm -f assets/bin/unlex.keystore
           keytool -genkeypair -keystore assets/bin/unlex.keystore -alias unlex \
             -keyalg RSA -keysize 2048 -validity 10000 \
+            -storetype PKCS12 -J-Dkeystore.pkcs12.legacy=true \
             -storepass unlex2026 -keypass unlex2026 \
             -dname "CN=Unlex"
-          echo "unlex.keystore ready: $(ls -l assets/bin/unlex.keystore)"
+          echo "unlex.keystore ready (legacy PKCS12): $(ls -l assets/bin/unlex.keystore)"
 
           python3 - <<'PY'
           import base64
