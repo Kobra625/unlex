@@ -439,10 +439,6 @@ jobs:
                   adir = aapt_arg if aapt_arg.startswith('"') else '"%s"' % aapt_arg
               else:
                   adir = '"$OUT/assets"'
-                  if aapt_idx is not None:
-                      lines2[aapt_idx] = lines2[aapt_idx].replace(
-                          'package', 'package -A "$OUT/assets"', 1)
-                      s2 = ''.join(lines2)
               guard = (
                   '# UNLEX_WWW_GUARD\n'
                   'ADIR=%s\n' % adir +
@@ -480,6 +476,31 @@ jobs:
               print('WWW guard added; assets dir:', adir)
           else:
               print('WWW guard already present')
+          PY
+
+          python3 - <<'PY'
+          p = 'assets/engine/build.sh'
+          s = open(p, encoding='utf-8').read()
+          lines = s.splitlines(True)
+          aapt_idx = None
+          for i, ln in enumerate(lines):
+              if '"$AAPT"' in ln and 'package' in ln:
+                  aapt_idx = i
+                  break
+          if aapt_idx is None:
+              print('aapt package line not found!')
+          else:
+              if '-A' not in lines[aapt_idx]:
+                  lines[aapt_idx] = lines[aapt_idx].rstrip('\n') + ' -A "$OUT/assets"\n'
+                  print('aapt package: добавлен -A "$OUT/assets"')
+              else:
+                  print('aapt package: -A уже есть:', lines[aapt_idx].strip())
+              diag = ('echo "[diag] WORK:"; ls -la "$WORK" 2>/dev/null | head -20\n'
+                      'echo "[diag] OUT:"; ls -la "$OUT" 2>/dev/null | head -20\n'
+                      'echo "[diag] OUT/assets:"; ls -laR "$OUT/assets" 2>/dev/null | head -40\n')
+              lines.insert(aapt_idx, diag)
+              open(p, 'w', encoding='utf-8').write(''.join(lines))
+              print('diagnostics inserted before aapt package')
           PY
 
           python3 - <<'PY'
