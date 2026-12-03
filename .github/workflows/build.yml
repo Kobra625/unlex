@@ -60,7 +60,7 @@ jobs:
           print('uses-sdk: minSdk 21, targetSdk 28')
           PY
 
-      - name: Add finder + file picker (bridge + UI)
+      - name: Add finder + apps bridge + launcher toggle (bridge + UI)
         run: |
           set -e
           cd "$PROJ"
@@ -256,12 +256,110 @@ jobs:
                       return ctx.getSharedPreferences("unlex", 0).getString("picked_err", "");
                   } catch (Throwable t) { return ""; }
               }
+
+              @JavascriptInterface
+              public void setLauncher(String v) {
+                  try {
+                      ctx.getSharedPreferences("unlex", 0).edit()
+                          .putBoolean("launcher_mode", "true".equals(v)).commit();
+                  } catch (Throwable ignored) {}
+              }
+
+              @JavascriptInterface
+              public String launcherState() {
+                  try {
+                      return String.valueOf(
+                          ctx.getSharedPreferences("unlex", 0).getBoolean("launcher_mode", false));
+                  } catch (Throwable t) { return "false"; }
+              }
           }
           EOF
           sed -i "s/__PKG__/$PKG/" ProjectFinder.java
 
+          cat > AppsBridge.java <<'EOF'
+          package __PKG__;
+
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.pm.ApplicationInfo;
+          import android.content.pm.PackageManager;
+          import android.content.pm.ResolveInfo;
+          import android.graphics.Bitmap;
+          import android.graphics.Canvas;
+          import android.graphics.drawable.Drawable;
+          import android.util.Base64;
+          import android.webkit.JavascriptInterface;
+
+          import org.json.JSONObject;
+
+          import java.io.ByteArrayOutputStream;
+          import java.util.List;
+
+          public class AppsBridge {
+
+              private final Context ctx;
+
+              public AppsBridge(Context c) { ctx = c; }
+
+              @JavascriptInterface
+              public String list() {
+                  StringBuilder sb = new StringBuilder("[");
+                  try {
+                      PackageManager pm = ctx.getPackageManager();
+                      Intent probe = new Intent(Intent.ACTION_MAIN);
+                      probe.addCategory(Intent.CATEGORY_LAUNCHER);
+                      List<ResolveInfo> ril = pm.queryIntentActivities(probe, 0);
+                      int n = 0;
+                      for (ResolveInfo ri : ril) {
+                          if (n >= 200) break;
+                          String pkg = ri.activityInfo == null ? null : ri.activityInfo.packageName;
+                          if (pkg == null) continue;
+                          try {
+                              ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+                              String label = String.valueOf(pm.getApplicationLabel(ai));
+                              String icon = "null";
+                              try {
+                                  Drawable d = pm.getApplicationIcon(pkg);
+                                  Bitmap b = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888);
+                                  Canvas cv = new Canvas(b);
+                                  d.setBounds(0, 0, 48, 48);
+                                  d.draw(cv);
+                                  ByteArrayOutputStream os = new ByteArrayOutputStream();
+                                  b.compress(Bitmap.CompressFormat.PNG, 80, os);
+                                  icon = "\"" + Base64.encodeToString(os.toByteArray(), Base64.NO_WRAP)
+                                          + "\"";
+                              } catch (Throwable ignored) {}
+                              if (n > 0) sb.append(',');
+                              sb.append("{\"pkg\":\"").append(JSONObject.quote(pkg).replace("\"", ""))
+                                .append("\",\"label\":").append(JSONObject.quote(label))
+                                .append(",\"icon\":").append(icon).append('}');
+                              n++;
+                          } catch (Throwable ignored) {}
+                      }
+                  } catch (Throwable ignored) {}
+                  sb.append(']');
+                  return sb.toString();
+              }
+
+              @JavascriptInterface
+              public void launch(final String pkg) {
+                  try {
+                      Intent i = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
+                      if (i != null) {
+                          i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                          ctx.startActivity(i);
+                      }
+                  } catch (Throwable ignored) {}
+              }
+          }
+          EOF
+          sed -i "s/__PKG__/$PKG/" AppsBridge.java
+
           if ! grep -q 'new ProjectFinder(' MainActivity.java; then
             sed -i '/addJavascriptInterface(new BuilderBridge/a\        web.addJavascriptInterface(new ProjectFinder(this), "Finder");' MainActivity.java
+          fi
+          if ! grep -q 'new AppsBridge(' MainActivity.java; then
+            sed -i '/new ProjectFinder(this), "Finder"/a\        web.addJavascriptInterface(new AppsBridge(this), "Apps");' MainActivity.java
           fi
 
           python3 - <<'PY'
@@ -383,6 +481,34 @@ jobs:
           PY
           fi
 
+          if ! grep -q 'id="ufhome"' "$IDX"; then
+            cat > /tmp/launcher_ui.html <<'EOF'
+          <div id="ufbox" style="position:fixed;left:12px;bottom:12px;z-index:99;background:rgba(26,10,46,.92);padding:10px 12px;border-radius:12px;font-size:13px;color:#d0c2f0;border:1px solid rgba(187,134,252,.3)">
+          <label><input type="checkbox" id="ufhome"> Сделать домашним экраном (лаунчером)</label>
+          </div>
+          <script>
+          (function(){
+            var c=document.getElementById('ufhome');
+            try{
+              if(window.Finder&&window.Finder.launcherState) c.checked=(window.Finder.launcherState()==='true');
+            }catch(e){}
+            c.addEventListener('change',function(){
+              try{ if(window.Finder&&window.Finder.setLauncher) window.Finder.setLauncher(c.checked?'true':'false'); }catch(e){}
+            });
+          })();
+          </script>
+          EOF
+            python3 - "$IDX" <<'PY'
+          import sys
+          p = sys.argv[1]
+          html = open(p, encoding='utf-8').read()
+          snippet = open('/tmp/launcher_ui.html', encoding='utf-8').read()
+          html = html.replace('</body>', snippet + '</body>', 1)
+          open(p, 'w', encoding='utf-8').write(html)
+          print('launcher toggle injected')
+          PY
+          fi
+
       - name: Heal engine files + fix paths
         run: |
           set -e
@@ -415,7 +541,6 @@ jobs:
               'mkdir -p "$OUT/res/mipmap" && cp "$ENGINE/default_icon.png" "$OUT/res/mipmap/ic_launcher.png"')
           s = s.replace('"$AAPT" add "$OUT/unsigned.apk" classes.dex',
                         '(cd "$WORK" && "$AAPT" add "$OUT/unsigned.apk" classes.dex)')
-          # вычистить старые версии страховки (между маркерами)
           while '# UNLEX_WWW_GUARD' in s:
               i = s.find('# UNLEX_WWW_GUARD')
               j = s.find('# UNLEX_WWW_GUARD_END', i)
@@ -531,6 +656,42 @@ jobs:
           PY
 
           python3 - <<'PY'
+          p = 'assets/engine/build.sh'
+          s = open(p, encoding='utf-8').read()
+          if 'UNLEX_LAUNCHER' not in s:
+              guard = (
+                  '# UNLEX_LAUNCHER\n'
+                  'echo "[diag] LAUNCHER=$LAUNCHER"\n'
+                  'if [ "${LAUNCHER:-false}" = "true" ]; then\n'
+                  '  sed -i \'s|<category android:name="android.intent.category.LAUNCHER"/>|<category android:name="android.intent.category.HOME"/>\\n            <category android:name="android.intent.category.DEFAULT"/>\\n            <category android:name="android.intent.category.LAUNCHER"/>|\' "$OUT/AndroidManifest.xml" 2>/dev/null\n'
+                  '  sed -i \'s|<category android:name="android.intent.category.LAUNCHER" />|<category android:name="android.intent.category.HOME"/>\\n            <category android:name="android.intent.category.DEFAULT"/>\\n            <category android:name="android.intent.category.LAUNCHER" />|\' "$OUT/AndroidManifest.xml" 2>/dev/null\n'
+                  '  if grep -q "android.intent.category.HOME" "$OUT/AndroidManifest.xml"; then\n'
+                  '    echo "[движок] лаунчер-режим: HOME-категория вшита в манифест"\n'
+                  '  else\n'
+                  '    echo "[предупреждение] лаунчер-режим: не нашёл LAUNCHER-категорию в манифесте"\n'
+                  '  fi\n'
+                  'else\n'
+                  '  echo "[движок] лаунчер-режим: выключен"\n'
+                  'fi\n'
+              )
+              lines = s.splitlines(True)
+              aapt_idx = None
+              for i, ln in enumerate(lines):
+                  if '"$AAPT"' in ln and 'package' in ln:
+                      aapt_idx = i
+                      break
+              if aapt_idx is None:
+                  s = s + guard
+              else:
+                  lines.insert(aapt_idx, guard)
+                  s = ''.join(lines)
+              open(p, 'w', encoding='utf-8').write(s)
+              print('launcher guard added')
+          else:
+              print('launcher guard already present')
+          PY
+
+          python3 - <<'PY'
           s = open('BuilderBridge.java', encoding='utf-8').read()
           anchor = 'copyAsset("engine/mods-loader.js", new File(engineDir(), "mods-loader.js"));'
           extra = anchor + (
@@ -552,8 +713,11 @@ jobs:
                   out.append(ln)
                   if "SLUG='" in ln:
                       out.append('        sb.append("NATIVE_DIR=\'").append(ctx.getApplicationInfo().nativeLibraryDir).append("\'\\n");\n')
+                      out.append('        sb.append("LAUNCHER=\'").append(ctx.getSharedPreferences("unlex", 0).getBoolean("launcher_mode", false)).append("\'\\n");\n')
               s = ''.join(out)
-              print('BuilderBridge patched: NATIVE_DIR in config.sh')
+              print('BuilderBridge patched: NATIVE_DIR + LAUNCHER in config.sh')
+          else:
+              print('BuilderBridge: NATIVE_DIR already present')
           open('BuilderBridge.java', 'w', encoding='utf-8').write(s)
           PY
 
@@ -596,14 +760,39 @@ jobs:
           package com.unlex.app;
 
           import android.app.Activity;
+          import android.net.Uri;
           import android.os.Bundle;
           import android.webkit.WebChromeClient;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
           import android.webkit.WebViewClient;
 
+          import java.io.InputStream;
+
           public class TemplateActivity extends Activity {
               private WebView web;
+
+              private String pickPage() {
+                  String best = null;
+                  int bestLen = -1;
+                  try {
+                      String[] files = getAssets().list("www");
+                      if (files != null) {
+                          for (String f : files) {
+                              String lf = f.toLowerCase();
+                              if (!lf.endsWith(".html") && !lf.endsWith(".htm")) continue;
+                              int n = -1;
+                              try {
+                                  InputStream in = getAssets().open("www/" + f);
+                                  n = in.available();
+                                  in.close();
+                              } catch (Throwable t) { n = -1; }
+                              if (n > bestLen) { bestLen = n; best = f; }
+                          }
+                      }
+                  } catch (Throwable ignored) {}
+                  return best;
+              }
 
               @Override
               public void onCreate(Bundle savedInstanceState) {
@@ -618,7 +807,14 @@ jobs:
                   web.setWebViewClient(new WebViewClient());
                   web.setWebChromeClient(new WebChromeClient());
                   setContentView(web);
-                  web.loadUrl("file:///android_asset/www/index.html");
+                  String page = pickPage();
+                  String url;
+                  if (page != null) {
+                      url = "file:///android_asset/www/" + Uri.encode(page);
+                  } else {
+                      url = "file:///android_asset/www/index.html";
+                  }
+                  web.loadUrl(url);
               }
 
               @Override
@@ -635,7 +831,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/d8" --release --min-api 21 --lib "$AJ" \
             --output /tmp/tdex /tmp/tcls/com/unlex/app/*.class
           cp /tmp/tdex/classes.dex assets/engine/template.dex
-          echo "template.dex ready: $(ls -l assets/engine/template.dex)"
+          echo "template.dex ready (runtime page scanner): $(ls -l assets/engine/template.dex)"
 
           python3 - <<'PY'
           import re
