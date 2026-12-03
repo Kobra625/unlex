@@ -760,8 +760,10 @@ jobs:
           package com.unlex.app;
 
           import android.app.Activity;
+          import android.content.Intent;
           import android.net.Uri;
           import android.os.Bundle;
+          import android.webkit.ValueCallback;
           import android.webkit.WebChromeClient;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
@@ -771,6 +773,7 @@ jobs:
 
           public class TemplateActivity extends Activity {
               private WebView web;
+              private ValueCallback<Uri[]> filePathCallback;
 
               private String pickPage() {
                   String best = null;
@@ -805,7 +808,23 @@ jobs:
                   s.setAllowUniversalAccessFromFileURLs(true);
                   s.setDomStorageEnabled(true);
                   web.setWebViewClient(new WebViewClient());
-                  web.setWebChromeClient(new WebChromeClient());
+                  web.setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb,
+                                                       FileChooserParams params) {
+                          if (filePathCallback != null) {
+                              filePathCallback.onReceiveValue(null);
+                          }
+                          filePathCallback = cb;
+                          try {
+                              startActivityForResult(params.createIntent(), 100);
+                              return true;
+                          } catch (Throwable t) {
+                              filePathCallback = null;
+                              return false;
+                          }
+                      }
+                  });
                   setContentView(web);
                   String page = pickPage();
                   String url;
@@ -815,6 +834,22 @@ jobs:
                       url = "file:///android_asset/www/index.html";
                   }
                   web.loadUrl(url);
+              }
+
+              @Override
+              protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+                  if (requestCode == 100) {
+                      Uri[] results = null;
+                      if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                          results = new Uri[]{ data.getData() };
+                      }
+                      if (filePathCallback != null) {
+                          filePathCallback.onReceiveValue(results);
+                          filePathCallback = null;
+                      }
+                      return;
+                  }
+                  super.onActivityResult(requestCode, resultCode, data);
               }
 
               @Override
@@ -831,7 +866,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/d8" --release --min-api 21 --lib "$AJ" \
             --output /tmp/tdex /tmp/tcls/com/unlex/app/*.class
           cp /tmp/tdex/classes.dex assets/engine/template.dex
-          echo "template.dex ready (runtime page scanner): $(ls -l assets/engine/template.dex)"
+          echo "template.dex ready (file chooser + page scanner): $(ls -l assets/engine/template.dex)"
 
           python3 - <<'PY'
           import re
