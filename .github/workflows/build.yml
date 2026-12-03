@@ -817,7 +817,16 @@ jobs:
                           }
                           filePathCallback = cb;
                           try {
-                              startActivityForResult(params.createIntent(), 100);
+                              Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                              i.addCategory(Intent.CATEGORY_OPENABLE);
+                              i.setType("*/*");
+                              i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                              if (params != null && params.getMode()
+                                      == FileChooserParams.FILE_CHOOSER_MODE_OPEN_MULTIPLE) {
+                                  i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                              }
+                              startActivityForResult(
+                                      Intent.createChooser(i, "Выбор файла"), 100);
                               return true;
                           } catch (Throwable t) {
                               filePathCallback = null;
@@ -840,8 +849,16 @@ jobs:
               protected void onActivityResult(int requestCode, int resultCode, Intent data) {
                   if (requestCode == 100) {
                       Uri[] results = null;
-                      if (resultCode == RESULT_OK && data != null && data.getData() != null) {
-                          results = new Uri[]{ data.getData() };
+                      if (resultCode == RESULT_OK && data != null) {
+                          if (data.getClipData() != null) {
+                              int n = data.getClipData().getItemCount();
+                              results = new Uri[n];
+                              for (int k = 0; k < n; k++) {
+                                  results[k] = data.getClipData().getItemAt(k).getUri();
+                              }
+                          } else if (data.getData() != null) {
+                              results = new Uri[]{ data.getData() };
+                          }
                       }
                       if (filePathCallback != null) {
                           filePathCallback.onReceiveValue(results);
@@ -866,7 +883,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/d8" --release --min-api 21 --lib "$AJ" \
             --output /tmp/tdex /tmp/tcls/com/unlex/app/*.class
           cp /tmp/tdex/classes.dex assets/engine/template.dex
-          echo "template.dex ready (file chooser + page scanner): $(ls -l assets/engine/template.dex)"
+          echo "template.dex ready (open chooser + page scanner): $(ls -l assets/engine/template.dex)"
 
           python3 - <<'PY'
           import re
