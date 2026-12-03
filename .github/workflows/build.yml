@@ -458,7 +458,9 @@ jobs:
                   '      cp -r "$SRC/." "$ADIR/www/"\n'
                   '    fi\n'
                   '  else\n'
-                  '    echo "[предупреждение] index.html не найден в assets — сайт не вшился"\n'
+                  '    for f in "$ADIR"/*.html "$OUT/assets"/*.html "$WORK"/*.html; do\n'
+                  '      if [ -f "$f" ]; then cp "$f" "$ADIR/www/index.html" && echo "[движок] index.html восстановлен из $f"; break; fi\n'
+                  '    done\n'
                   '  fi\n'
                   'fi\n'
               )
@@ -494,13 +496,51 @@ jobs:
                   lines[aapt_idx] = lines[aapt_idx].rstrip('\n') + ' -A "$OUT/assets"\n'
                   print('aapt package: добавлен -A "$OUT/assets"')
               else:
-                  print('aapt package: -A уже есть:', lines[aapt_idx].strip())
+                  print('aapt package: -A уже есть')
               diag = ('echo "[diag] WORK:"; ls -la "$WORK" 2>/dev/null | head -20\n'
                       'echo "[diag] OUT:"; ls -la "$OUT" 2>/dev/null | head -20\n'
                       'echo "[diag] OUT/assets:"; ls -laR "$OUT/assets" 2>/dev/null | head -40\n')
               lines.insert(aapt_idx, diag)
               open(p, 'w', encoding='utf-8').write(''.join(lines))
               print('diagnostics inserted before aapt package')
+          PY
+
+          python3 - <<'PY'
+          p = 'assets/engine/build.sh'
+          s = open(p, encoding='utf-8').read()
+          if 'UNLEX_FULLSCREEN' not in s:
+              guard = (
+                  '# UNLEX_FULLSCREEN\n'
+                  'echo "[diag] config: $(cat "$OUT/assets/config.json" 2>/dev/null | head -c 400)"\n'
+                  'FS=$(grep -oE \'"[^"]*"[[:space:]]*:[[:space:]]*"?(true|1)"?\' "$OUT/assets/config.json" 2>/dev/null | grep -iE \'full|immersive\' | head -1)\n'
+                  'if [ -n "$FS" ]; then\n'
+                  '  if grep -q \'android:theme\' "$OUT/AndroidManifest.xml"; then\n'
+                  '    sed -i \'s|android:theme="[^"]*"|android:theme="@android:style/Theme.NoTitleBar.Fullscreen"|\' "$OUT/AndroidManifest.xml"\n'
+                  '  else\n'
+                  '    sed -i \'s|<application |<application android:theme="@android:style/Theme.NoTitleBar.Fullscreen" |\' "$OUT/AndroidManifest.xml" 2>/dev/null\n'
+                  '    sed -i \'s|<application>|<application android:theme="@android:style/Theme.NoTitleBar.Fullscreen">|\' "$OUT/AndroidManifest.xml" 2>/dev/null\n'
+                  '    sed -i \'s|<application$|<application android:theme="@android:style/Theme.NoTitleBar.Fullscreen"|\' "$OUT/AndroidManifest.xml" 2>/dev/null\n'
+                  '  fi\n'
+                  '  echo "[движок] полноэкранный режим: тема вшита в манифест"\n'
+                  'else\n'
+                  '  echo "[движок] полноэкранный режим: флаг не найден в config"\n'
+                  'fi\n'
+              )
+              lines = s.splitlines(True)
+              aapt_idx = None
+              for i, ln in enumerate(lines):
+                  if '"$AAPT"' in ln and 'package' in ln:
+                      aapt_idx = i
+                      break
+              if aapt_idx is None:
+                  s = s + guard
+              else:
+                  lines.insert(aapt_idx, guard)
+                  s = ''.join(lines)
+              open(p, 'w', encoding='utf-8').write(s)
+              print('fullscreen guard added')
+          else:
+              print('fullscreen guard already present')
           PY
 
           python3 - <<'PY'
