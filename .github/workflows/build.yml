@@ -572,26 +572,31 @@ jobs:
           s2 = open(p, encoding='utf-8').read()
           guard = (
               '# UNLEX_WWW_GUARD\n'
-              'ADIR="$OUT/assets"\n'
-              'mkdir -p "$ADIR/www"\n'
-              'if [ ! -f "$ADIR/www/index.html" ]; then\n'
-              '  find "$OUT" "$WORK" -maxdepth 3 -type f \\( -name "*.html" -o -name "*.htm" \\) 2>/dev/null > /tmp/unlex_htmls.txt\n'
+              'echo "[движок] файлов сайта: $(find "$OUT/assets/www" -type f 2>/dev/null | wc -l)"\n'
+              'if [ ! -f "$OUT/assets/www/index.html" ]; then\n'
+              '  echo "[движок] в корне сайта нет index.html — ищу HTML в папке проекта…"\n'
+              '  TMPHTML="$WORK/.unlex_htmls.txt"\n'
+              '  find "$WWW_DIR" -maxdepth 4 -type f \\( -iname "*.html" -o -iname "*.htm" \\) 2>/dev/null > "$TMPHTML"\n'
               '  BEST=""; BESTSZ=0\n'
               '  while IFS= read -r f; do\n'
               '    [ -f "$f" ] || continue\n'
               '    SZ=$(wc -c < "$f" 2>/dev/null || echo 0)\n'
               '    if [ "$SZ" -gt "$BESTSZ" ]; then BEST="$f"; BESTSZ=$SZ; fi\n'
-              '  done < /tmp/unlex_htmls.txt\n'
+              '  done < "$TMPHTML"\n'
               '  if [ -n "$BEST" ]; then\n'
-              '    echo "[движок] index.html восстановлен из $BEST (самый большой HTML, $BESTSZ байт)"\n'
-              '    cp "$BEST" "$ADIR/www/index.html"\n'
+              '    echo "[движок] сайт найден: $BEST ($BESTSZ байт) — копирую как index.html"\n'
+              '    cp "$BEST" "$OUT/assets/www/index.html"\n'
               '    BDIR=$(dirname "$BEST")\n'
               '    ls -A "$BDIR" 2>/dev/null | while IFS= read -r b; do\n'
-              '      case "$b" in *.html|*.htm) continue ;; esac\n'
-              '      [ -e "$BDIR/$b" ] && cp -r "$BDIR/$b" "$ADIR/www/" 2>/dev/null\n'
+              '      case "$b" in *.html|*.htm) continue;; esac\n'
+              '      cp -r "$BDIR/$b" "$OUT/assets/www/" 2>/dev/null\n'
               '    done\n'
+              '    rm -f "$TMPHTML"\n'
               '  else\n'
-              '    echo "[предупреждение] HTML не найден ни в одном известном месте — сайт не вшился"\n'
+              '    rm -f "$TMPHTML"\n'
+              '    echo "FATAL в папке проекта нет ни одного HTML: $WWW_DIR"\n'
+              '    echo "Проверьте, что сайт лежит именно в выбранной папке проекта."\n'
+              '    exit 1\n'
               '  fi\n'
               'fi\n'
               '# UNLEX_WWW_GUARD_END\n'
@@ -609,7 +614,7 @@ jobs:
                   out2.append(guard)
               s2 = ''.join(out2)
               open(p, 'w', encoding='utf-8').write(s2)
-              print('WWW guard v3 added (space-safe, biggest-HTML)')
+              print('WWW guard v4 added: counter + WWW_DIR search + FATAL')
           else:
               print('WWW guard already present')
           PY
