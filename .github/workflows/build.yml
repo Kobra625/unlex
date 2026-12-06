@@ -548,7 +548,7 @@ jobs:
           s = open('assets/engine/build.sh', encoding='utf-8').read()
           s = s.replace('WORK="$1"; BIN="$2"', 'WORK="$1"; BIN="$2"; ENGINE="$BIN/../engine"')
           s = s.replace('AAPT="$BIN/aapt"',
-              'if [ -n "$NATIVE_DIR" ] && [ -f "$NATIVE_DIR/libaapt.so" ]; then AAPT="$NATIVE_DIR/libaapt.so"; fi')
+              'AAPT="$BIN/aapt"\nif [ -n "$NATIVE_DIR" ] && [ -f "$NATIVE_DIR/libaapt.so" ]; then AAPT="$NATIVE_DIR/libaapt.so"; fi')
           for name in ('manifest.tmpl', 'mods-loader.js', 'template.dex', 'apksigner.dex'):
               s = s.replace('"$BIN/%s"' % name, '"$ENGINE/%s"' % name)
           s = s.replace(
@@ -678,8 +678,8 @@ jobs:
                   '# UNLEX_LAUNCHER\n'
                   'echo "[diag] LAUNCHER=$LAUNCHER"\n'
                   'if [ "${LAUNCHER:-false}" = "true" ]; then\n'
-                  '  sed -i \'s|<category android:name="android.intent.category.LAUNCHER"/>|<category android:name="android.intent.category.HOME"/>\\n            <category android:name="android.intent.category.DEFAULT"/>\\n            <category android:name="android.intent.category.LAUNCHER"/>|\' "$OUT/AndroidManifest.xml" 2>/dev/null\n'
-                  '  sed -i \'s|<category android:name="android.intent.category.LAUNCHER" />|<category android:name="android.intent.category.HOME"/>\\n            <category android:name="android.intent.category.DEFAULT"/>\\n            <category android:name="android.intent.category.LAUNCHER" />|\' "$OUT/AndroidManifest.xml" 2>/dev/null\n'
+                  '  sed -i \'s|<category android:name="android.intent.category.LAUNCHER"/>|<category android:name="android.intent.category.HOME"/>\n            <category android:name="android.intent.category.DEFAULT"/>\n            <category android:name="android.intent.category.LAUNCHER"/>|\' "$OUT/AndroidManifest.xml" 2>/dev/null\n'
+                  '  sed -i \'s|<category android:name="android.intent.category.LAUNCHER" />|<category android:name="android.intent.category.HOME"/>\n            <category android:name="android.intent.category.DEFAULT"/>\n            <category android:name="android.intent.category.LAUNCHER" />|\' "$OUT/AndroidManifest.xml" 2>/dev/null\n'
                   '  if grep -q "android.intent.category.HOME" "$OUT/AndroidManifest.xml"; then\n'
                   '    echo "[движок] лаунчер-режим: HOME-категория вшита в манифест"\n'
                   '  else\n'
@@ -902,6 +902,7 @@ jobs:
             echo "keystore: восстановлен из кэша — подпись совпадает с прежними сборками"
           fi
           cp "$GITHUB_WORKSPACE/ksstore/unlex.keystore" assets/bin/unlex.keystore
+          cp "$GITHUB_WORKSPACE/ksstore/unlex.keystore" assets/unlex.keystore
 
           python3 - <<'PY'
           import base64
