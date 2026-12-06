@@ -1,0 +1,71 @@
+name: Сборка Унлэкс Конструктора
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Забрать проект
+        uses: actions/checkout@v4
+
+      - name: Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Если проект лежит в zip — распаковать
+        run: |
+          if [ ! -f engine/TemplateActivity.java ]; then
+            if [ -f unlex-project.zip ]; then
+              unzip -o unlex-project.zip -d _unzipped
+              ROOT=$(dirname "$(find _unzipped -name TemplateActivity.java | head -1)")/..
+              cp -r "$ROOT"/. .
+              rm -rf _unzipped
+            fi
+          fi
+          ls -la
+
+      - name: Найти инструменты Android SDK
+        run: |
+          echo "ANDROID_JAR=$(find $ANDROID_HOME/platforms -name android.jar | sort | tail -1)" >> $GITHUB_ENV
+          echo "BT=$(ls -d $ANDROID_HOME/build-tools/* | sort | tail -1)" >> $GITHUB_ENV
+
+      - name: template.dex из TemplateActivity
+        run: |
+          mkdir -p _t
+          javac -source 8 -target 8 -classpath "$ANDROID_JAR" -d _t engine/TemplateActivity.java
+          "$BT/d8" --lib "$ANDROID_JAR" --release --min-api 21 --output _t _t/com/unlex/app/*.class
+          mkdir -p app/assets/engine
+          cp _t/classes.dex app/assets/engine/template.dex
+
+      - name: classes.dex самого конструктора
+        run: |
+          mkdir -p _a
+          javac -source 8 -target 8 -classpath "$ANDROID_JAR" -d _a $(find app/src -name "*.java")
+          "$BT/d8" --lib "$ANDROID_JAR" --release --min-api 21 --output _a _a/com/unlex/builder/*.class
+          cp _a/classes.dex app/classes.dex
+
+      - name: aapt — собрать APK
+        run: |
+          S=""
+          [ -d app/res ] && S="-S app/res"
+          "$BT/aapt" package -f -m -M app/AndroidManifest.xml $S -A app/assets -I "$ANDROID_JAR" -F unsigned.apk
+          "$BT/aapt" add unsigned.apk classes.dex
+
+      - name: Подписать
+        run: |
+          KS=$(find . -name "*.keystore" -not -path "*/_t/*" -not -path "*/_a/*" | head -1)
+          echo "keystore: $KS"
+          "$BT/apksigner" sign --ks "$KS" --ks-pass pass:unlex2026 --out UnlexBuilder.apk unsigned.apk
+          "$BT/apksigner" verify UnlexBuilder.apk
+
+      - name: Отдать APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: UnlexBuilder
+          path: UnlexBuilder.apk
