@@ -75,6 +75,10 @@ jobs:
         run: |
           set -e
           cd "$PROJ"
+          if [ -f assets/ui/index.html ] && grep -q 'id="dirpickModal"' assets/ui/index.html; then
+            echo "UI v1.9: встроенный проводник уже в интерфейсе — панель Finder, мост Apps и галочка лаунчера не добавляются"
+            exit 0
+          fi
 
           PKG=$(grep -m1 '^package' MainActivity.java | sed 's/^package[[:space:]]*//; s/;.*//')
           echo "Package: $PKG"
