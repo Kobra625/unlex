@@ -772,7 +772,7 @@ jobs:
               s = s.replace('cp -r "$WWW_DIR/." "$OUT/assets/www/" || { echo "FATAL не удалось скопировать сайт"; exit 1; }',
                   'if [ -z "$NATIVE" ]; then cp -r "$WWW_DIR/." "$OUT/assets/www/" || { echo "FATAL не удалось скопировать сайт"; exit 1; }; fi', 1)
               s = s.replace('"$ENGINE/manifest.tmpl" > "$OUT/AndroidManifest.xml" || { echo "FATAL манифест"; exit 1; }',
-                  '"$ENGINE/manifest.tmpl" > "$OUT/AndroidManifest.xml" || { echo "FATAL манифест"; exit 1; }\nfi', 1)
+                  '"$ENGINE/manifest.tmpl" > "$OUT/AndroidManifest.xml" || { echo "FATAL манифест"; exit 1; }\nfi\nfi', 1)
               s = s.replace('sed -e "s|@PACKAGE@|$PACKAGE|g" \\',
                   'if [ ! -f "$OUT/AndroidManifest.xml" ]; then\nsed -e "s|@PACKAGE@|$PACKAGE|g" \\', 1)
               s = s.replace('"$AAPT" package -f -m -M "$OUT/AndroidManifest.xml" -S "$OUT/res" -A "$OUT/assets" \\',
@@ -958,6 +958,146 @@ jobs:
           cp -r assets/ui/. assets/selfsrc/assets/ui/ 2>/dev/null || true
           echo "selfsrc:"
           ls -l assets/selfsrc
+
+      - name: Fix unmatched fi in build.sh
+        run: |
+          set -e
+          cd "$PROJ"
+          python3 - <<'PY'
+          p = 'assets/engine/build.sh'
+          s = open(p, encoding='utf-8').read()
+          anchor = '"$ENGINE/manifest.tmpl" > "$OUT/AndroidManifest.xml" || { echo "FATAL манифест"; exit 1; }'
+          i = s.find(anchor)
+          if i == -1:
+              print('строка манифеста не найдена — пропускаю (движок уже другой)')
+          else:
+              j = i + len(anchor)
+              tail = s[j:j + 8]
+              if tail.startswith('\nfi\nfi'):
+                  print('уже исправлено — второй fi на месте')
+              elif tail.startswith('\nfi\n'):
+                  s = s[:j] + '\nfi' + s[j:]
+                  open(p, 'w', encoding='utf-8').write(s)
+                  print('добавлен второй fi — закрывает нативный if')
+              else:
+                  print('неожиданный контекст после манифеста:', repr(tail))
+          PY
+          sh -n assets/engine/build.sh && echo "синтаксис build.sh: OK" || { echo "FATAL синтаксис build.sh"; sh -n assets/engine/build.sh; exit 1; }
+
+      - name: Self variant skin (Unlex X)
+        run: |
+          set -e
+          cd "$PROJ"
+
+          python3 - <<'PY'
+          p = 'assets/selfsrc/assets/ui/index.html'
+          s = open(p, encoding='utf-8').read()
+          if 'UNLEX_X_SKIN' not in s:
+              skin_css = ('<style id="unlexx">\n'
+                  ':root{--bg:#062325;--panel:rgba(2,26,28,.55);--acc:#2dd4bf;--txt:#d8fff6;--dim:#79bdb0}\n'
+                  'body{background:linear-gradient(160deg,#062325 0%,#043a3f 60%,#012a2e 100%)}\n'
+                  'h1{background:linear-gradient(90deg,#2dd4bf,#7ef0d8);-webkit-background-clip:text;background-clip:text;color:transparent;letter-spacing:.5px}\n'
+                  '.btn{box-shadow:0 2px 12px rgba(45,212,191,.25)}\n'
+                  '</style>')
+              extras = ('<div class="card" id="xcard">\n'
+                  '<h2>⚡ Функции X</h2>\n'
+                  '<div id="xout" class="log" style="min-height:34px"></div>\n'
+                  '<button class="btn sec" onclick="xf(\'battery\')">🔋 Батарея</button>\n'
+                  '<button class="btn sec" onclick="xf(\'clip\')">📋 Буфер обмена</button>\n'
+                  '<button class="btn sec" onclick="xf(\'share\')">📤 Поделиться текстом из буфера</button>\n'
+                  '<button class="btn sec" onclick="xf(\'vib\')">📳 Вибро-тест</button>\n'
+                  '</div>\n'
+                  '<script>\n'
+                  'function xf(w){\n'
+                  '  var o=document.getElementById("xout"); if(!o) return;\n'
+                  '  try{\n'
+                  '    if(w==="battery"){ var b=JSON.parse(window.Builder.battery()||"{}"); o.textContent="Батарея: "+(b.level>=0?b.level+"%":"нет данных")+(b.charging?" · на зарядке":""); }\n'
+                  '    else if(w==="clip"){ var t=window.Builder.clipboard()||""; o.textContent=t?("Буфер: "+t.slice(0,120)):"Буфер пуст"; }\n'
+                  '    else if(w==="share"){ var t=window.Builder.clipboard()||""; if(!t){o.textContent="Буфер пуст — нечего отправлять";}else{window.Builder.share(t);o.textContent="Открываю выбор приложения…";} }\n'
+                  '    else if(w==="vib"){ window.Builder.vibrate(200); o.textContent="Вибрация 200 мс"; }\n'
+                  '  }catch(e){ o.textContent="Ошибка: "+e; }\n'
+                  '}\n'
+                  '</script>')
+              s = s.replace('Унлэкс Конструктор', 'Унлэкс X')
+              s = s.replace('v2.1', 'v2.2-X', 1)
+              s = s.replace('</body>', skin_css + '\n' + extras + '\n</body>', 1)
+              open(p, 'w', encoding='utf-8').write(s)
+              print('UI: скин X применён')
+          else:
+              print('UI: скин уже есть')
+
+          p = 'assets/selfsrc/BuilderBridge.java'
+          s = open(p, encoding='utf-8').read()
+          if 'battery()' not in s:
+              anchor = '    @JavascriptInterface public boolean isBuilding()'
+              methods = (
+                  '    @JavascriptInterface public String battery() {\n'
+                  '        try {\n'
+                  '            android.content.IntentFilter f = new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED);\n'
+                  '            android.content.Intent st = ctx.registerReceiver(null, f);\n'
+                  '            int lvl = st.getIntExtra("level", -1);\n'
+                  '            int sc = st.getIntExtra("scale", 100);\n'
+                  '            int pct = (sc > 0) ? (lvl * 100 / sc) : -1;\n'
+                  '            return "{\\"level\\":" + pct + ",\\"charging\\":" + (st.getIntExtra("plugged", 0) != 0) + "}";\n'
+                  '        } catch (Throwable t) { return "{}"; }\n'
+                  '    }\n\n'
+                  '    @JavascriptInterface public String clipboard() {\n'
+                  '        try {\n'
+                  '            android.content.ClipboardManager cm = (android.content.ClipboardManager) ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE);\n'
+                  '            android.content.ClipData cd = cm.getPrimaryClip();\n'
+                  '            if (cd != null && cd.getItemCount() > 0) {\n'
+                  '                CharSequence t = cd.getItemAt(0).getText();\n'
+                  '                if (t != null) return t.toString();\n'
+                  '            }\n'
+                  '        } catch (Throwable ignored) {}\n'
+                  '        return "";\n'
+                  '    }\n\n'
+                  '    @JavascriptInterface public void share(String text) {\n'
+                  '        try {\n'
+                  '            android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_SEND);\n'
+                  '            i.setType("text/plain");\n'
+                  '            i.putExtra(android.content.Intent.EXTRA_TEXT, text == null ? "" : text);\n'
+                  '            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);\n'
+                  '            ctx.startActivity(android.content.Intent.createChooser(i, "Поделиться"));\n'
+                  '        } catch (Throwable ignored) {}\n'
+                  '    }\n\n'
+                  '    @JavascriptInterface public void vibrate(int ms) {\n'
+                  '        try {\n'
+                  '            android.os.Vibrator v = (android.os.Vibrator) ctx.getSystemService(android.content.Context.VIBRATOR_SERVICE);\n'
+                  '            if (v != null) v.vibrate(ms > 0 ? ms : 100);\n'
+                  '        } catch (Throwable ignored) {}\n'
+                  '    }\n\n'
+                  '    @JavascriptInterface public boolean isBuilding()'
+              )
+              s = s.replace(anchor, methods, 1)
+              open(p, 'w', encoding='utf-8').write(s)
+              print('Мост X: battery, clipboard, share, vibrate добавлены')
+          else:
+              print('Мост X: методы уже есть')
+
+          p = 'assets/selfsrc/AndroidManifest.xml'
+          s = open(p, encoding='utf-8').read()
+          s = s.replace('android:label="Унлэкс Конструктор"', 'android:label="Унлэкс X"')
+          s = s.replace('android:versionName="2.1"', 'android:versionName="2.2-x"')
+          if 'android.permission.VIBRATE' not in s:
+              s = s.replace('<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>',
+                  '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>\n    <uses-permission android:name="android.permission.VIBRATE"/>')
+          open(p, 'w', encoding='utf-8').write(s)
+          print('Манифест X: метка «Унлэкс X», версия 2.2-x, VIBRATE')
+
+          p = 'assets/engine/build.sh'
+          s = open(p, encoding='utf-8').read()
+          if 'OUT/assets/selfsrc' not in s:
+              s = s.replace('cp -r "$ENGINE/." "$OUT/assets/engine/" 2>/dev/null',
+                  'cp -r "$ENGINE/." "$OUT/assets/engine/" 2>/dev/null\n'
+                  '    mkdir -p "$OUT/assets/selfsrc" && cp -r "$ENGINE/selfsrc/." "$OUT/assets/selfsrc/" 2>/dev/null')
+              open(p, 'w', encoding='utf-8').write(s)
+              print('Движок: selfsrc переносится в копию — цепочка самосборки не рвётся')
+          else:
+              print('Движок: перенос selfsrc уже есть')
+          PY
+
+          echo "Скин X применён: $(grep -c 'Унлэкс X' assets/selfsrc/assets/ui/index.html) совпадений в UI"
 
       - name: Fetch toolchain (тихо)
         run: |
