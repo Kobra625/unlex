@@ -1174,13 +1174,26 @@ jobs:
         run: |
           set -e
           cd "$PROJ"
-          python3 - <<'PY'
-          p = 'engine/TemplateActivity.java'
+          TF=""
+          for CAND in "../engine/TemplateActivity.java" "engine/TemplateActivity.java"; do
+            if [ -f "$CAND" ]; then TF="$CAND"; fi
+          done
+          if [ -z "$TF" ]; then
+            TF=$(find "$GITHUB_WORKSPACE/extracted" -name 'TemplateActivity.java' -path '*/engine/*' | head -1)
+          fi
+          if [ -z "$TF" ] || [ ! -f "$TF" ]; then
+            echo "FATAL TemplateActivity.java не найден — вот что есть:"
+            find "$GITHUB_WORKSPACE/extracted" -name 'TemplateActivity.java'
+            exit 1
+          fi
+          echo "Шаблон найден: $TF"
+          python3 - "$TF" <<'PY'
+          import sys, re
+          p = sys.argv[1]
           s = open(p, encoding='utf-8').read()
           if 'UNLEX_PDF_GUARD' in s:
               print('PDF guard уже вшит')
               raise SystemExit
-          import re
           m = re.search(r'(\w+)\s*\.\s*setWebViewClient\s*\(', s)
           if not m:
               print('FATAL не нашёл setWebViewClient — не знаю имя WebView')
