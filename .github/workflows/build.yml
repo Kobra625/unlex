@@ -545,12 +545,24 @@ jobs:
           mkdir -p assets/bin/lib && echo keep > assets/bin/lib/.keep
 
           python3 - <<'PY'
+          import re
+          p = 'AndroidManifest.xml'
+          s = open(p, encoding='utf-8').read()
+          s = re.sub(r'android:versionCode="\d+"', 'android:versionCode="7"', s, count=1)
+          s = re.sub(r'android:versionName="[^"]*"', 'android:versionName="2.1"', s, count=1)
+          open(p, 'w', encoding='utf-8').write(s)
+          print('manifest: 2.1 (code 7)')
+          PY
+
+          python3 - <<'PY'
           s = open('assets/engine/build.sh', encoding='utf-8').read()
           s = s.replace('WORK="$1"; BIN="$2"', 'WORK="$1"; BIN="$2"; ENGINE="$BIN/../engine"')
           s = s.replace('AAPT="$BIN/aapt"',
               'AAPT="$BIN/aapt"\nif [ -n "$NATIVE_DIR" ] && [ -f "$NATIVE_DIR/libaapt.so" ]; then AAPT="$NATIVE_DIR/libaapt.so"; fi')
           for name in ('manifest.tmpl', 'mods-loader.js', 'template.dex', 'apksigner.dex'):
               s = s.replace('"$BIN/%s"' % name, '"$ENGINE/%s"' % name)
+          s = s.replace('echo "[движок] копирую сайт из $WWW_DIR"',
+              'echo "[движок] копирую сайт из $WWW_DIR"\n[ -d "$ENGINE/pdfjs" ] && cp -r "$ENGINE/pdfjs" "$OUT/assets/pdfjs" 2>/dev/null\n[ -d "$OUT/assets/pdfjs" ] && echo "[движок] pdf.js вшит"', 1)
           s = s.replace(
               'echo "[движок] иконки нет — будет заглушка из res шаблона"',
               'mkdir -p "$OUT/res/mipmap" && cp "$ENGINE/default_icon.png" "$OUT/res/mipmap/ic_launcher.png"')
@@ -564,7 +576,7 @@ jobs:
                   break
               s = s[:i] + s[j + len('# UNLEX_WWW_GUARD_END'):]
           open('assets/engine/build.sh', 'w', encoding='utf-8').write(s)
-          print('build.sh patched: paths, libaapt.so, icon, aapt add cwd, old WWW guards stripped')
+          print('build.sh patched: paths, libaapt.so, icon, pdf.js, aapt add cwd, old WWW guards stripped')
           PY
 
           python3 - <<'PY'
@@ -572,6 +584,7 @@ jobs:
           s2 = open(p, encoding='utf-8').read()
           guard = (
               '# UNLEX_WWW_GUARD\n'
+              'if [ -z "$NATIVE" ]; then\n'
               'echo "[движок] файлов сайта: $(find "$OUT/assets/www" -type f 2>/dev/null | wc -l)"\n'
               'if [ ! -f "$OUT/assets/www/index.html" ]; then\n'
               '  echo "[движок] в корне сайта нет index.html — ищу HTML в папке проекта…"\n'
@@ -599,6 +612,7 @@ jobs:
               '    exit 1\n'
               '  fi\n'
               'fi\n'
+              'fi\n'
               '# UNLEX_WWW_GUARD_END\n'
           )
           if 'UNLEX_WWW_GUARD' not in s2:
@@ -614,7 +628,7 @@ jobs:
                   out2.append(guard)
               s2 = ''.join(out2)
               open(p, 'w', encoding='utf-8').write(s2)
-              print('WWW guard v4 added: counter + WWW_DIR search + FATAL')
+              print('WWW guard v5 added (native-aware)')
           else:
               print('WWW guard already present')
           PY
@@ -712,20 +726,187 @@ jobs:
           PY
 
           python3 - <<'PY'
-          s = open('BuilderBridge.java', encoding='utf-8').read()
-          anchor = 'copyAsset("engine/mods-loader.js", new File(engineDir(), "mods-loader.js"));'
-          extra = anchor + (
-              '\n        copyAsset("engine/manifest.tmpl", new File(binDir(), "manifest.tmpl"));'
-              '\n        copyAsset("engine/mods-loader.js", new File(binDir(), "mods-loader.js"));'
-              '\n        copyAsset("engine/template.dex", new File(binDir(), "template.dex"));'
-              '\n        copyAsset("engine/apksigner.dex", new File(binDir(), "apksigner.dex"));'
-              '\n        copyAsset("bin/unlex.keystore", new File(binDir(), "unlex.keystore"));'
-          )
-          if 'unlex.keystore' not in s:
-              s = s.replace(anchor, extra)
-              print('BuilderBridge patched: engine files + keystore go to bin')
+          p = 'assets/engine/build.sh'
+          s = open(p, encoding='utf-8').read()
+          if 'UNLEX_NATIVE' in s:
+              print('native mode already patched')
           else:
-              print('BuilderBridge already patched')
+              a = 'echo "[движок] копирую сайт из $WWW_DIR"'
+              b = (
+                  '# UNLEX_NATIVE\n'
+                  'NATIVE=""\n'
+                  'if [ -n "$(find "$WWW_DIR" -maxdepth 2 -type f -name \'*.java\' 2>/dev/null | head -1)" ]; then NATIVE=1; fi\n'
+                  'SELF=""\n'
+                  '[ -f "$WWW_DIR/.unlex-self" ] && SELF=1\n'
+                  'if [ -n "$NATIVE" ] && [ -f "$WWW_DIR/AndroidManifest.xml" ]; then\n'
+                  '  echo "[движок] нативный режим: использую манифест проекта"\n'
+                  '  cp "$WWW_DIR/AndroidManifest.xml" "$OUT/AndroidManifest.xml"\n'
+                  '  if [ -f "$WORK/perms.txt" ]; then\n'
+                  '    while IFS= read -r p; do\n'
+                  '      [ -n "$p" ] || continue\n'
+                  '      if ! grep -q "android:name=\\"$p\\"" "$OUT/AndroidManifest.xml"; then\n'
+                  '        echo "    <uses-permission android:name=\\"$p\\"/>" > "$WORK/.perm.tmp"\n'
+                  '        L=$(wc -l < "$OUT/AndroidManifest.xml")\n'
+                  '        head -n $((L-1)) "$OUT/AndroidManifest.xml" > "$WORK/.m.tmp"\n'
+                  '        cat "$WORK/.perm.tmp" >> "$WORK/.m.tmp"\n'
+                  '        tail -n 1 "$OUT/AndroidManifest.xml" >> "$WORK/.m.tmp"\n'
+                  '        mv "$WORK/.m.tmp" "$OUT/AndroidManifest.xml"\n'
+                  '      fi\n'
+                  '    done < "$WORK/perms.txt"\n'
+                  '  fi\n'
+                  'fi\n'
+                  'if [ -n "$NATIVE" ]; then\n'
+                  '  mkdir -p "$OUT/assets"\n'
+                  '  if [ -d "$WWW_DIR/assets" ]; then cp -r "$WWW_DIR/assets/." "$OUT/assets/"; fi\n'
+                  '  if [ -n "$SELF" ]; then\n'
+                  '    echo "[движок] самосборка: переношу тулчейн и движок в копию"\n'
+                  '    mkdir -p "$OUT/assets/bin" "$OUT/assets/engine"\n'
+                  '    for f in aapt android.jar unlex.keystore; do cp "$BIN/$f" "$OUT/assets/bin/$f" 2>/dev/null; done\n'
+                  '    cp "$KEYS" "$OUT/assets/unlex.keystore" 2>/dev/null\n'
+                  '    cp -r "$ENGINE/." "$OUT/assets/engine/" 2>/dev/null\n'
+                  '  fi\n'
+                  '  echo "[движок] нативный режим: найдены исходники Java"\n'
+                  'else\n'
+              )
+              s = s.replace(a, b + a, 1)
+              s = s.replace('cp -r "$WWW_DIR/." "$OUT/assets/www/" || { echo "FATAL не удалось скопировать сайт"; exit 1; }',
+                  'if [ -z "$NATIVE" ]; then cp -r "$WWW_DIR/." "$OUT/assets/www/" || { echo "FATAL не удалось скопировать сайт"; exit 1; }; fi', 1)
+              s = s.replace('"$ENGINE/manifest.tmpl" > "$OUT/AndroidManifest.xml" || { echo "FATAL манифест"; exit 1; }',
+                  '"$ENGINE/manifest.tmpl" > "$OUT/AndroidManifest.xml" || { echo "FATAL манифест"; exit 1; }\nfi', 1)
+              s = s.replace('sed -e "s|@PACKAGE@|$PACKAGE|g" \\',
+                  'if [ ! -f "$OUT/AndroidManifest.xml" ]; then\nsed -e "s|@PACKAGE@|$PACKAGE|g" \\', 1)
+              s = s.replace('"$AAPT" package -f -m -M "$OUT/AndroidManifest.xml" -S "$OUT/res" -A "$OUT/assets" \\',
+                  'RESDIR="$OUT/res"\nif [ -n "$NATIVE" ] && [ -d "$WWW_DIR/res" ]; then RESDIR="$WWW_DIR/res"; fi\n'
+                  'if [ -n "$NATIVE" ]; then\n'
+                  '  rm -rf "$WORK/gen"; mkdir -p "$WORK/gen"\n'
+                  '  "$AAPT" package -f -m -J "$WORK/gen" -M "$OUT/AndroidManifest.xml" -S "$RESDIR" -I "$JAR" \\\n'
+                  '      || { echo "FATAL aapt R.gen"; exit 1; }\n'
+                  'fi\n'
+                  '"$AAPT" package -f -M "$OUT/AndroidManifest.xml" -S "$RESDIR" -A "$OUT/assets" \\', 1)
+              dex_new = (
+                  'if [ -n "$NATIVE" ]; then\n'
+                  '  echo "[движок] компиляция Java (ecj + d8)..."\n'
+                  '  [ -f "$ENGINE/ecj.dex" ] || { echo "FATAL в тулчейне нет ecj.dex"; exit 1; }\n'
+                  '  [ -f "$ENGINE/d8.dex" ] || { echo "FATAL в тулчейне нет d8.dex"; exit 1; }\n'
+                  '  rm -rf "$WORK/javaflat" "$WORK/classes" "$WORK/dexout" "$WORK/gen"\n'
+                  '  mkdir -p "$WORK/javaflat" "$WORK/classes" "$WORK/dexout"\n'
+                  '  find "$WWW_DIR" -maxdepth 2 -type f -name \'*.java\' 2>/dev/null > "$WORK/.jlist"\n'
+                  '  N=0\n'
+                  '  while IFS= read -r jf; do\n'
+                  '    cp "$jf" "$WORK/javaflat/src$N.java"\n'
+                  '    N=$((N+1))\n'
+                  '  done < "$WORK/.jlist"\n'
+                  '  find "$WORK/gen" -type f -name \'R.java\' 2>/dev/null | while IFS= read -r jf; do\n'
+                  '    cp "$jf" "$WORK/javaflat/zzR.java"\n'
+                  '  done\n'
+                  '  EARGS=""\n'
+                  '  for f in "$WORK/javaflat"/*.java; do EARGS="$EARGS $f"; done\n'
+                  '  dalvikvm -Xmx512m -cp "$ENGINE/ecj.dex" org.eclipse.jdt.internal.compiler.batch.Main \\\n'
+                  '      -encoding UTF-8 -1.8 -nowarn -proc:none -classpath "$JAR" \\\n'
+                  '      -d "$WORK/classes" $EARGS \\\n'
+                  '      || { echo "FATAL компиляция Java (ecj)"; exit 1; }\n'
+                  '  CARGS=""\n'
+                  '  for f in $(cd "$WORK/classes" && find . -name \'*.class\'); do CARGS="$CARGS $WORK/classes/$f"; done\n'
+                  '  dalvikvm -Xmx512m -cp "$ENGINE/d8.dex" com.android.tools.r8.D8 --release --min-api 21 \\\n'
+                  '      --lib "$JAR" --output "$WORK/dexout" $CARGS \\\n'
+                  '      || { echo "FATAL dex (d8)"; exit 1; }\n'
+                  '  cp "$WORK/dexout/classes.dex" "$WORK/classes.dex"\n'
+                  'else\n'
+                  '  echo "[движок] добавляю шаблонный dex"\n'
+                  '  cp "$ENGINE/template.dex" "$WORK/classes.dex"\n'
+                  'fi\n'
+              )
+              s = s.replace('echo "[движок] добавляю шаблонный dex"\ncp "$ENGINE/template.dex" "$WORK/classes.dex"', dex_new, 1)
+              open(p, 'w', encoding='utf-8').write(s)
+              print('native+self mode added to build.sh')
+          PY
+
+          python3 - <<'PY'
+          s = open('BuilderBridge.java', encoding='utf-8').read()
+          a2 = 'copyAsset("engine/apksigner.dex", new File(engineDir(), "apksigner.dex"));'
+          e2 = a2 + ('\n        try { copyAsset("engine/ecj.dex", new File(engineDir(), "ecj.dex")); } catch (Throwable t) {}'
+                     '\n        try { copyAsset("engine/d8.dex", new File(engineDir(), "d8.dex")); } catch (Throwable t) {}')
+          if 'ecj.dex' not in s:
+              s = s.replace(a2, e2, 1)
+              print('BuilderBridge: ecj.dex + d8.dex added to toolchain')
+          else:
+              print('BuilderBridge: ecj already there')
+          if 'installSelf' not in s:
+              anchor = '    @JavascriptInterface public String baseDir()'
+              method = (
+                  '    @JavascriptInterface public String installSelf() {\n'
+                  '        try {\n'
+                  '            File dst = new File(baseDir(), "unlex-self");\n'
+                  '            deleteRecursively(dst);\n'
+                  '            copyAssetTree("selfsrc", dst);\n'
+                  '            String vn = "2.1";\n'
+                  '            int vc = 8;\n'
+                  '            try {\n'
+                  '                android.content.pm.PackageInfo pi = ctx.getPackageManager()\n'
+                  '                        .getPackageInfo(ctx.getPackageName(), 0);\n'
+                  '                if (pi != null) {\n'
+                  '                    vc = pi.versionCode + 1;\n'
+                  '                    vn = (pi.versionName == null ? "2.1" : pi.versionName) + "-self";\n'
+                  '                }\n'
+                  '            } catch (Throwable ignored) {}\n'
+                  '            File mf = new File(dst, "AndroidManifest.xml");\n'
+                  '            if (mf.exists()) {\n'
+                  '                byte[] raw = readAll(mf);\n'
+                  '                String m = new String(raw, "UTF-8");\n'
+                  '                m = m.replaceFirst("android:versionCode=\\"[0-9]+\\"", "android:versionCode=\\"" + vc + "\\"");\n'
+                  '                m = m.replaceFirst("android:versionName=\\"[^\\"]*\\"", "android:versionName=\\"" + vn + "\\"");\n'
+                  '                FileOutputStream fo = new FileOutputStream(mf);\n'
+                  '                fo.write(m.getBytes("UTF-8")); fo.close();\n'
+                  '            }\n'
+                  '            new File(dst, ".unlex-self").createNewFile();\n'
+                  '            say("[самосборка] исходники конструктора распакованы: " + dst.getAbsolutePath());\n'
+                  '            return dst.getAbsolutePath();\n'
+                  '        } catch (Throwable t) {\n'
+                  '            say("[ошибка] самосборка: " + t);\n'
+                  '            return "";\n'
+                  '        }\n'
+                  '    }\n\n'
+                  '    private void deleteRecursively(File f) {\n'
+                  '        if (f == null) return;\n'
+                  '        File[] l = f.listFiles();\n'
+                  '        if (l != null) for (File x : l) deleteRecursively(x);\n'
+                  '        f.delete();\n'
+                  '    }\n\n'
+                  '    private void copyAssetTree(String assetDir, File dst) throws Exception {\n'
+                  '        String[] items = ctx.getAssets().list(assetDir);\n'
+                  '        if (items == null || items.length == 0) {\n'
+                  '            copyAsset(assetDir, dst);\n'
+                  '            return;\n'
+                  '        }\n'
+                  '        dst.mkdirs();\n'
+                  '        for (String it : items) {\n'
+                  '            File child = new File(dst, it);\n'
+                  '            if (ctx.getAssets().list(assetDir + "/" + it).length == 0) {\n'
+                  '                copyAsset(assetDir + "/" + it, child);\n'
+                  '            } else {\n'
+                  '                copyAssetTree(assetDir + "/" + it, child);\n'
+                  '            }\n'
+                  '        }\n'
+                  '    }\n\n'
+                  '    private byte[] readAll(File f) throws Exception {\n'
+                  '        java.io.FileInputStream in = new java.io.FileInputStream(f);\n'
+                  '        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();\n'
+                  '        byte[] b = new byte[65536]; int n;\n'
+                  '        while ((n = in.read(b)) > 0) bo.write(b, 0, n);\n'
+                  '        in.close();\n'
+                  '        return bo.toByteArray();\n'
+                  '    }\n\n'
+                  '    @JavascriptInterface public String baseDir()'
+              )
+              s = s.replace(anchor, method, 1)
+              print('BuilderBridge: installSelf added')
+          else:
+              print('BuilderBridge: installSelf already there')
+          open('BuilderBridge.java', 'w', encoding='utf-8').write(s)
+          PY
+
+          python3 - <<'PY'
+          s = open('BuilderBridge.java', encoding='utf-8').read()
           if 'NATIVE_DIR' not in s:
               lines = s.splitlines(True)
               out = []
@@ -741,8 +922,46 @@ jobs:
           open('BuilderBridge.java', 'w', encoding='utf-8').write(s)
           PY
 
+          python3 - <<'PY'
+          import re
+          p = 'assets/ui/index.html'
+          s = open(p, encoding='utf-8').read()
+          s = re.sub(r'v1\.\d+(\.\d+)?', 'v2.1', s, count=1)
+          if 'installSelf' not in s:
+              btn = ('<button class="btn sec" onclick="buildSelf()">🔨 Собрать этот конструктор (самосборка)</button>\n'
+                     '<script>\n'
+                     'function buildSelf(){\n'
+                     '  var p="";\n'
+                     '  try{ p=window.Builder.installSelf()||""; }catch(e){ p=""; }\n'
+                     '  if(!p){ alert("Не удалось распаковать исходники — смотрите лог."); return; }\n'
+                     '  function set(id,v){ var el=document.getElementById(id); if(el){ el.value=v; el.dispatchEvent(new Event("input",{bubbles:true})); } }\n'
+                     '  set("WWW_DIR",p); set("PACKAGE","com.unlex.builder"); set("APP_NAME","Унлэкс Конструктор");\n'
+                     '  set("VERSION_NAME","2.1"); set("VERSION_CODE","8");\n'
+                     '  var lg=document.getElementById("LOG"); if(lg) lg.scrollTop=lg.scrollHeight;\n'
+                     '}\n'
+                     '</script>')
+              anchor = '<button class="btn sec" onclick="savePreset()">💾 Сохранить пресет</button>'
+              if anchor in s:
+                  s = s.replace(anchor, anchor + '\n' + btn, 1)
+                  print('self-build button added')
+              else:
+                  print('WARNING: preset button anchor not found — кнопка не добавлена')
+          else:
+              print('self-build button already there')
+          open(p, 'w', encoding='utf-8').write(s)
+          PY
+
+          mkdir -p assets/selfsrc/res assets/selfsrc/assets/ui
+          cp AndroidManifest.xml assets/selfsrc/
+          for f in *.java; do [ -f "$f" ] && cp "$f" assets/selfsrc/; done
+          cp -r res/. assets/selfsrc/res/ 2>/dev/null || true
+          cp -r assets/ui/. assets/selfsrc/assets/ui/ 2>/dev/null || true
+          echo "selfsrc:"
+          ls -l assets/selfsrc
+
       - name: Fetch toolchain (тихо)
         run: |
+          set -e
           cd "$PROJ"
           mkdir -p assets/bin/lib assets/engine
 
@@ -767,8 +986,43 @@ jobs:
             tail -5 /tmp/d8.log
           fi
 
+          echo "[компилятор] скачиваю ECJ (компилятор Java Eclipse)"
+          curl -sL --fail "https://repo1.maven.org/maven2/org/eclipse/jdt/ecj/3.33.0/ecj-3.33.0.jar" -o /tmp/ecj.jar \
+            || echo "[компилятор] ECJ не скачался — самосборка будет недоступна"
+          if [ -f /tmp/ecj.jar ]; then
+            rm -rf /tmp/ecjout && mkdir -p /tmp/ecjout
+            "$ANDROID_HOME/build-tools/35.0.0/d8" --release --min-api 21 --output /tmp/ecjout /tmp/ecj.jar \
+              && cp /tmp/ecjout/classes.dex assets/engine/ecj.dex \
+              && echo "ecj.dex: OK" || echo "ecj.dex: FAIL"
+          fi
+
+          D8JAR="$ANDROID_HOME/build-tools/35.0.0/lib/d8.jar"
+          if ! unzip -l "$D8JAR" | grep -q 'com/android/tools/r8/D8.class'; then
+            D8JAR="$ANDROID_HOME/build-tools/35.0.0/lib/r8.jar"
+          fi
+          echo "[компилятор] d8-джарник: $D8JAR"
+          rm -rf /tmp/d8out && mkdir -p /tmp/d8out
+          "$ANDROID_HOME/build-tools/35.0.0/d8" --release --min-api 21 --output /tmp/d8out "$D8JAR" \
+            && cp /tmp/d8out/classes.dex assets/engine/d8.dex \
+            && echo "d8.dex: OK" || echo "d8.dex: FAIL"
+
           echo "assets/bin:"
           ls -l assets/bin
+
+      - name: Add PDF viewer (pdf.js)
+        run: |
+          set -e
+          cd "$PROJ"
+          mkdir -p assets/engine/pdfjs
+          curl -sL --fail "https://github.com/mozilla/pdf.js/releases/download/v4.10.38/pdfjs-4.10.38-legacy-build.zip" -o /tmp/pdfjs.zip \
+            || echo "[pdf] не скачался — встроенный просмотр PDF будет недоступен"
+          if [ -f /tmp/pdfjs.zip ]; then
+            rm -rf /tmp/pdfjs && mkdir -p /tmp/pdfjs
+            unzip -o /tmp/pdfjs.zip -d /tmp/pdfjs > /dev/null
+            PDIR=$(find /tmp/pdfjs -maxdepth 3 -type f -name viewer.html | head -1 | xargs dirname)
+            cp -r "$PDIR/." assets/engine/pdfjs/
+            echo "pdf.js: OK ($(du -sh assets/engine/pdfjs | cut -f1))"
+          fi
 
       - name: Restore keystore cache
         uses: actions/cache@v4
@@ -871,7 +1125,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/d8" --release --min-api 21 --lib "$AJ" \
             --output /tmp/tdex /tmp/tcls/com/unlex/app/*.class
           cp /tmp/tdex/classes.dex assets/engine/template.dex
-          echo "template.dex ready (chooser + saveFile + roles + fullscreen + Apps): $(ls -l assets/engine/template.dex)"
+          echo "template.dex ready (chooser + saveFile + roles + fullscreen + Apps + PDF): $(ls -l assets/engine/template.dex)"
 
           python3 - <<'PY'
           import re
