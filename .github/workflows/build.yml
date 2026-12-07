@@ -1170,6 +1170,89 @@ jobs:
           path: ksstore
           key: unlex-keystore-v1
 
+      - name: Patch template (PDF opens in-app)
+        run: |
+          set -e
+          cd "$PROJ"
+          python3 - <<'PY'
+          p = 'engine/TemplateActivity.java'
+          s = open(p, encoding='utf-8').read()
+          if 'UNLEX_PDF_GUARD' in s:
+              print('PDF guard уже вшит')
+              raise SystemExit
+          import re
+          m = re.search(r'(\w+)\s*\.\s*setWebViewClient\s*\(', s)
+          if not m:
+              print('FATAL не нашёл setWebViewClient — не знаю имя WebView')
+              raise SystemExit
+          view = m.group(1)
+          i = m.end()
+          depth = 0; j = i
+          while j < len(s):
+              c = s[j]
+              if c in '({': depth += 1
+              elif c in ')}': depth -= 1
+              elif c == ';' and depth == 0:
+                  break
+              j += 1
+          dl = view + ('.setDownloadListener(new android.webkit.DownloadListener(){\n'
+              'public void onDownloadStart(String u, String ua, String cd, String mt, long ln){\n'
+              'try{\n'
+              'if(u == null) return;\n'
+              'String lu = u.toLowerCase();\n'
+              view + '.getSettings().setAllowFileAccessFromFileURLs(true);\n'
+              view + '.getSettings().setAllowUniversalAccessFromFileURLs(true);\n'
+              'if(lu.startsWith("data:")){\n'
+              'int c = u.indexOf(\',\');\n'
+              'byte[] raw = android.util.Base64.decode(u.substring(c + 1), android.util.Base64.DEFAULT);\n'
+              'java.io.File f = new java.io.File(getCacheDir(), "export_" + System.currentTimeMillis() + ".pdf");\n'
+              'java.io.FileOutputStream fo = new java.io.FileOutputStream(f);\n'
+              'fo.write(raw); fo.close();\n'
+              view + '.loadUrl("file:///android_asset/pdfjs/web/viewer.html?file=" + android.net.Uri.encode(f.getAbsolutePath(), "/"));\n'
+              '} else if(lu.contains(".pdf")){\n'
+              'String p = u.replaceFirst("(?i)^file://", "");\n'
+              view + '.loadUrl("file:///android_asset/pdfjs/web/viewer.html?file=" + android.net.Uri.encode(p, "/"));\n'
+              '} else {\n'
+              'android.widget.Toast.makeText(' + view + '.getContext(), "Файл сохраняется в кэш приложения", android.widget.Toast.LENGTH_SHORT).show();\n'
+              '}\n'
+              '}catch(Throwable t){}\n'
+              '}\n'
+              '});\n')
+          s = s[:j + 1] + '\n// UNLEX_PDF_GUARD\n' + dl + s[j + 1:]
+          guard_js = ('(function(){ if(window.__unlexPdf) return; window.__unlexPdf = 1;\n'
+              'document.addEventListener("click", function(e){\n'
+              'try{\n'
+              'var a = e.target && e.target.closest ? e.target.closest("a") : null;\n'
+              'if(!a) return;\n'
+              'var h = a.getAttribute("href") || "";\n'
+              'if(h.indexOf("blob:") === 0 || h.indexOf("data:application/pdf") === 0){\n'
+              'e.preventDefault(); e.stopPropagation();\n'
+              'if(h.indexOf("data:") === 0){ location.href = h; return; }\n'
+              'fetch(h).then(function(r){ return r.blob(); }).then(function(b){\n'
+              'var fr = new FileReader();\n'
+              'fr.onload = function(){ location.href = fr.result; };\n'
+              'fr.readAsDataURL(b);\n'
+              '}).catch(function(){});\n'
+              '}\n'
+              '}catch(x){}\n'
+              '}, true);\n'
+              '})();')
+          gs = guard_js.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n')
+          m2 = re.search(r'public\s+void\s+onPageFinished\s*\([^)]*\)\s*\{', s)
+          if m2:
+              k = m2.end(); depth = 1; n = k
+              while n < len(s) and depth > 0:
+                  if s[n] == '{': depth += 1
+                  elif s[n] == '}': depth -= 1
+                  n += 1
+              s = s[:n - 1] + view + '.evaluateJavascript("' + gs + '", null);\n        ' + s[n - 1:]
+              print('JS-перехватчик вшит в onPageFinished')
+          else:
+              print('предупреждение: onPageFinished не найден — blob-экспорты будут работать только через DownloadListener')
+          open(p, 'w', encoding='utf-8').write(s)
+          print('PDF guard вшит в шаблон (WebView=' + view + ')')
+          PY
+
       - name: Make template.dex + unlex.keystore + default icon
         run: |
           set -e
