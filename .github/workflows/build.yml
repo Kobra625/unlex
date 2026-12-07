@@ -1211,7 +1211,7 @@ jobs:
               elif c == ';' and depth == 0:
                   break
               j += 1
-          dl = ('.setDownloadListener(new android.webkit.DownloadListener(){\n'
+          dl = ('@V@.setDownloadListener(new android.webkit.DownloadListener(){\n'
                 'public void onDownloadStart(String u, String ua, String cd, String mt, long ln){\n'
                 'try{\n'
                 'if(u == null) return;\n'
