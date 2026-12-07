@@ -67,8 +67,13 @@ jobs:
               i = s.find('<manifest')
               j = s.find('>', i) + 1
               s = s[:j] + '\n    <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="28"/>' + s[j:]
+          for perm in ('android.permission.INTERNET', 'android.permission.ACCESS_NETWORK_STATE'):
+              if perm not in s:
+                  i = s.find('<manifest')
+                  j = s.find('>', i) + 1
+                  s = s[:j] + '\n    <uses-permission android:name="%s"/>' % perm + s[j:]
           open(p, 'w', encoding='utf-8').write(s)
-          print('uses-sdk: minSdk 21, targetSdk 28')
+          print('uses-sdk: minSdk 21, targetSdk 28; INTERNET: есть')
           PY
 
       - name: Add finder + apps bridge + launcher toggle (bridge + UI)
@@ -543,6 +548,20 @@ jobs:
           fi
 
           mkdir -p assets/bin/lib && echo keep > assets/bin/lib/.keep
+
+          python3 - <<'PY'
+          p = 'assets/engine/manifest.tmpl'
+          s = open(p, encoding='utf-8').read()
+          changed = False
+          for perm in ('android.permission.INTERNET', 'android.permission.ACCESS_NETWORK_STATE'):
+              if perm not in s:
+                  i = s.find('<manifest')
+                  j = s.find('>', i) + 1
+                  s = s[:j] + '\n    <uses-permission android:name="%s"/>' % perm + s[j:]
+                  changed = True
+          open(p, 'w', encoding='utf-8').write(s)
+          print('manifest.tmpl: INTERNET', 'добавлен' if changed else 'уже был — все будущие APK получат интернет')
+          PY
 
           python3 - <<'PY'
           import re
@@ -1170,7 +1189,7 @@ jobs:
           path: ksstore
           key: unlex-keystore-v1
 
-      - name: Patch template (PDF opens in-app)
+      - name: Patch template (PDF opens in-app + WebView settings)
         run: |
           set -e
           cd "$PROJ"
@@ -1191,9 +1210,6 @@ jobs:
           import sys, re
           p = sys.argv[1]
           s = open(p, encoding='utf-8').read()
-          if 'UNLEX_PDF_GUARD' in s:
-              print('PDF guard уже вшит')
-              raise SystemExit
           m = re.search(r'(\w+)\s*\.\s*setWebViewClient\s*\(', s)
           if not m:
               print('FATAL не нашёл setWebViewClient — не знаю имя WebView')
@@ -1211,30 +1227,47 @@ jobs:
               elif c == ';' and depth == 0:
                   break
               j += 1
-          dl = ('@V@.setDownloadListener(new android.webkit.DownloadListener(){\n'
-                'public void onDownloadStart(String u, String ua, String cd, String mt, long ln){\n'
-                'try{\n'
-                'if(u == null) return;\n'
-                'String lu = u.toLowerCase();\n'
-                '@V@.getSettings().setAllowFileAccessFromFileURLs(true);\n'
-                '@V@.getSettings().setAllowUniversalAccessFromFileURLs(true);\n'
-                'if(lu.startsWith("data:")){\n'
-                'int c = u.indexOf(\',\');\n'
-                'byte[] raw = android.util.Base64.decode(u.substring(c + 1), android.util.Base64.DEFAULT);\n'
-                'java.io.File f = new java.io.File(getCacheDir(), "export_" + System.currentTimeMillis() + ".pdf");\n'
-                'java.io.FileOutputStream fo = new java.io.FileOutputStream(f);\n'
-                'fo.write(raw); fo.close();\n'
-                '@V@.loadUrl("file:///android_asset/pdfjs/web/viewer.html?file=" + android.net.Uri.encode(f.getAbsolutePath(), "/"));\n'
-                '} else if(lu.contains(".pdf")){\n'
-                'String p = u.replaceFirst("(?i)^file://", "");\n'
-                '@V@.loadUrl("file:///android_asset/pdfjs/web/viewer.html?file=" + android.net.Uri.encode(p, "/"));\n'
-                '} else {\n'
-                'android.widget.Toast.makeText(@V@.getContext(), "Файл сохраняется в кэш приложения", android.widget.Toast.LENGTH_SHORT).show();\n'
-                '}\n'
-                '}catch(Throwable t){}\n'
-                '}\n'
-                '});\n').replace('@V@', view)
-          s = s[:j + 1] + '\n// UNLEX_PDF_GUARD\n' + dl + s[j + 1:]
+          ins = j + 1
+          if 'UNLEX_WEBSETTINGS' not in s:
+              st = ('@V@.getSettings().setJavaScriptEnabled(true);\n'
+                    '@V@.getSettings().setDomStorageEnabled(true);\n'
+                    '@V@.getSettings().setAllowFileAccess(true);\n'
+                    '@V@.getSettings().setCacheMode(android.webkit.WebSettings.LOAD_DEFAULT);\n'
+                    '@V@.getSettings().setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);\n').replace('@V@', view)
+              s = s[:ins] + '\n// UNLEX_WEBSETTINGS\n' + st + s[ins:]
+              ins += len('\n// UNLEX_WEBSETTINGS\n' + st)
+              print('WebView: JS, DOM-хранилище, file://, смешанный контент — включены')
+          else:
+              print('WebView: настройки уже есть')
+          if 'UNLEX_PDF_GUARD' not in s:
+              dl = ('@V@.setDownloadListener(new android.webkit.DownloadListener(){\n'
+                    'public void onDownloadStart(String u, String ua, String cd, String mt, long ln){\n'
+                    'try{\n'
+                    'if(u == null) return;\n'
+                    'String lu = u.toLowerCase();\n'
+                    '@V@.getSettings().setAllowFileAccessFromFileURLs(true);\n'
+                    '@V@.getSettings().setAllowUniversalAccessFromFileURLs(true);\n'
+                    'if(lu.startsWith("data:")){\n'
+                    'int c = u.indexOf(\',\');\n'
+                    'byte[] raw = android.util.Base64.decode(u.substring(c + 1), android.util.Base64.DEFAULT);\n'
+                    'java.io.File f = new java.io.File(getCacheDir(), "export_" + System.currentTimeMillis() + ".pdf");\n'
+                    'java.io.FileOutputStream fo = new java.io.FileOutputStream(f);\n'
+                    'fo.write(raw); fo.close();\n'
+                    '@V@.loadUrl("file:///android_asset/pdfjs/web/viewer.html?file=" + android.net.Uri.encode(f.getAbsolutePath(), "/"));\n'
+                    '} else if(lu.contains(".pdf")){\n'
+                    'String p = u.replaceFirst("(?i)^file://", "");\n'
+                    '@V@.loadUrl("file:///android_asset/pdfjs/web/viewer.html?file=" + android.net.Uri.encode(p, "/"));\n'
+                    '} else {\n'
+                    'android.widget.Toast.makeText(@V@.getContext(), "Файл сохраняется в кэш приложения", android.widget.Toast.LENGTH_SHORT).show();\n'
+                    '}\n'
+                    '}catch(Throwable t){}\n'
+                    '}\n'
+                    '});\n').replace('@V@', view)
+              s = s[:ins] + '\n// UNLEX_PDF_GUARD\n' + dl + s[ins:]
+              ins += len('\n// UNLEX_PDF_GUARD\n' + dl)
+              print('PDF guard вшит (WebView=' + view + ')')
+          else:
+              print('PDF guard уже вшит')
           guard_js = ('(function(){ if(window.__unlexPdf) return; window.__unlexPdf = 1;\n'
                 'document.addEventListener("click", function(e){\n'
                 'try{\n'
@@ -1255,7 +1288,7 @@ jobs:
                 '})();')
           gs = guard_js.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n')
           m2 = re.search(r'public\s+void\s+onPageFinished\s*\([^)]*\)\s*\{', s)
-          if m2:
+          if m2 and '__unlexPdf' not in s[:m2.start()]:
               k = m2.end()
               depth = 1
               n = k
@@ -1270,7 +1303,7 @@ jobs:
           else:
               print('предупреждение: onPageFinished не найден — blob-экспорты будут работать только через DownloadListener')
           open(p, 'w', encoding='utf-8').write(s)
-          print('PDF guard вшит в шаблон (WebView=' + view + ')')
+          print('Шаблон полностью пропатчен')
           PY
 
       - name: Make template.dex + unlex.keystore + default icon
@@ -1368,7 +1401,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/d8" --release --min-api 21 --lib "$AJ" \
             --output /tmp/tdex /tmp/tcls/com/unlex/app/*.class
           cp /tmp/tdex/classes.dex assets/engine/template.dex
-          echo "template.dex ready (chooser + saveFile + roles + fullscreen + Apps + PDF): $(ls -l assets/engine/template.dex)"
+          echo "template.dex ready (chooser + saveFile + roles + fullscreen + Apps + PDF + WebView settings): $(ls -l assets/engine/template.dex)"
 
           python3 - <<'PY'
           import re
