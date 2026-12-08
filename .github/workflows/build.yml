@@ -1605,7 +1605,8 @@ jobs:
           EOF
 
           python3 - <<'PY'
-          s = open('assets/engine/build.sh', encoding='utf-8').read()
+          p = 'assets/engine/build.sh'
+          s = open(p, encoding='utf-8').read()
           if 'UNLEX_APPS_SHIM' in s:
               print('build.sh: шим уже есть')
           else:
