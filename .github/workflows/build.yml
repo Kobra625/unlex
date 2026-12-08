@@ -1003,6 +1003,53 @@ jobs:
           PY
           sh -n assets/engine/build.sh && echo "синтаксис build.sh: OK" || { echo "FATAL синтаксис build.sh"; sh -n assets/engine/build.sh; exit 1; }
 
+      - name: Localize pdf.js CDN + keyboard fix
+        run: |
+          set -e
+          cd "$PROJ"
+          python3 - <<'PY'
+          p = 'assets/engine/build.sh'
+          s = open(p, encoding='utf-8').read()
+          if 'UNLEX_PDFLOCAL' not in s:
+              guard = (
+                  '# UNLEX_PDFLOCAL\n'
+                  'find "$OUT/assets/www" -type f \\( -iname "*.html" -o -iname "*.js" \\) 2>/dev/null | while IFS= read -r f; do\n'
+                  '  sed -i \'s|https\\?://cdnjs\\.cloudflare\\.com/ajax/libs/pdf\\.js/[0-9.][0-9.]*/pdf\\.min\\.js|../pdfjs/build/pdf.min.js|g; s|https\\?://unpkg\\.com/pdfjs-dist@[0-9.][0-9.]*/build/pdf\\.min\\.js|../pdfjs/build/pdf.min.js|g; s|https\\?://cdn\\.jsdelivr\\.net/npm/pdfjs-dist@[0-9.][0-9.]*/build/pdf\\.min\\.js|../pdfjs/build/pdf.min.js|g\' "$f"\n'
+                  'done\n'
+                  'echo "[движок] CDN-ссылки на pdf.js переписаны на локальную копию"\n'
+                  '# UNLEX_PDFLOCAL\n'
+              )
+              lines = s.splitlines(True)
+              aapt_idx = None
+              for i, ln in enumerate(lines):
+                  if '"$AAPT"' in ln and 'package' in ln:
+                      aapt_idx = i
+                      break
+              if aapt_idx is None:
+                  s = s + guard
+              else:
+                  lines.insert(aapt_idx, guard)
+                  s = ''.join(lines)
+              open(p, 'w', encoding='utf-8').write(s)
+              print('build.sh: локализация pdf.js CDN добавлена')
+          else:
+              print('build.sh: локализация pdf.js уже есть')
+          PY
+          python3 - <<'PY'
+          import glob, re
+          for p in glob.glob('assets/engine/manifest.tmpl') + glob.glob('AndroidManifest.xml'):
+              s = open(p, encoding='utf-8').read()
+              if 'windowSoftInputMode' not in s:
+                  if '<activity' in s:
+                      s = re.sub(r'<activity ', '<activity android:windowSoftInputMode="adjustResize" ', s, count=1)
+                      open(p, 'w', encoding='utf-8').write(s)
+                      print(p + ': adjustResize вшит — окно будет пересчитываться под клавиатуру')
+                  else:
+                      print(p + ': тег activity не найден — пропускаю')
+              else:
+                  print(p + ': windowSoftInputMode уже есть')
+          PY
+
       - name: Self variant skin (Unlex X)
         run: |
           set -e
@@ -1483,6 +1530,49 @@ jobs:
                +chunk(b'IEND',b''))
           open('assets/engine/default_icon.png','wb').write(png)
           print('default_icon.png ready:', len(png), 'bytes')
+          PY
+
+      - name: Deliver pdf.js to engine on device
+        run: |
+          set -e
+          cd "$PROJ"
+          python3 - <<'PY'
+          s = open('BuilderBridge.java', encoding='utf-8').read()
+          if 'engine/pdfjs' in s:
+              print('BuilderBridge: pdfjs уже переносится')
+          else:
+              anchor = 'copyAsset("engine/apksigner.dex", new File(engineDir(), "apksigner.dex"));'
+              if anchor not in s:
+                  print('FATAL не нашёл якорь apksigner.dex в BuilderBridge.java')
+                  raise SystemExit
+              s = s.replace(anchor, anchor + '\n        try { copyAssetDir("engine/pdfjs", new File(engineDir(), "pdfjs")); } catch (Throwable t) {}', 1)
+              method = (
+                  '    private void copyAssetDir(String assetDir, File dst) {\n'
+                  '        try {\n'
+                  '            String[] items = ctx.getAssets().list(assetDir);\n'
+                  '            if (items == null || items.length == 0) {\n'
+                  '                copyAsset(assetDir, dst);\n'
+                  '                return;\n'
+                  '            }\n'
+                  '            dst.mkdirs();\n'
+                  '            for (String it : items) {\n'
+                  '                File child = new File(dst, it);\n'
+                  '                if (ctx.getAssets().list(assetDir + "/" + it).length == 0) {\n'
+                  '                    copyAsset(assetDir + "/" + it, child);\n'
+                  '                } else {\n'
+                  '                    copyAssetDir(assetDir + "/" + it, child);\n'
+                  '                }\n'
+                  '            }\n'
+                  '        } catch (Throwable t) {}\n'
+                  '    }\n\n'
+              )
+              idx = s.find('    @JavascriptInterface')
+              if idx == -1:
+                  print('FATAL не нашёл место для метода copyAssetDir')
+                  raise SystemExit
+              s = s[:idx] + method + s[idx:]
+              open('BuilderBridge.java', 'w', encoding='utf-8').write(s)
+              print('BuilderBridge: pdf.js теперь переносится в движок — приложения получат встроенный просмотрщик')
           PY
 
       - name: Build APK
