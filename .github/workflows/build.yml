@@ -1214,7 +1214,7 @@ jobs:
           echo "assets/bin:"
           ls -l assets/bin
 
-      - name: Add PDF viewer (pdf.js)
+      - name: Add PDF viewer (pdf.js) + close button
         run: |
           set -e
           cd "$PROJ"
@@ -1227,6 +1227,36 @@ jobs:
             cp -r /tmp/pdfjs/. assets/engine/pdfjs/
             echo "файлы: $(ls assets/engine/pdfjs/build 2>/dev/null | head -5)"
             [ -f assets/engine/pdfjs/build/pdf.min.js ] && echo "pdf.min.js: OK (классическая версия с pdfjsLib)" || echo "pdf.min.js: ОТСУТСТВУЕТ"
+            python3 - <<'PY'
+            p = 'assets/engine/pdfjs/web/viewer.html'
+            try:
+                s = open(p, encoding='utf-8').read()
+            except Exception:
+                print('viewer.html не найден — кнопка закрытия не вшита')
+            else:
+                if 'UNLEX_VIEWER_CLOSE' not in s:
+                    js = ('<script id="UNLEX_VIEWER_CLOSE">\n'
+                          '(function(){\n'
+                          'function mk(){\n'
+                          '  if(document.getElementById("unlexCloseBtn")) return;\n'
+                          '  var b=document.createElement("button");\n'
+                          '  b.id="unlexCloseBtn";\n'
+                          '  b.textContent="\\u2716 Закрыть PDF";\n'
+                          '  b.style.cssText="position:fixed;top:6px;left:6px;z-index:2147483646;background:#6A1B9A;color:#fff;border:2px solid #fff;border-radius:10px;padding:9px 14px;font-size:14px;font-family:sans-serif;box-shadow:0 3px 10px rgba(0,0,0,.6)";\n'
+                          '  b.onclick=function(){\n'
+                          '    try{ if(history.length>1){ history.back(); } else { location.href="about:blank"; } }catch(e){}\n'
+                          '  };\n'
+                          '  (document.body||document.documentElement).appendChild(b);\n'
+                          '}\n'
+                          'if(document.readyState==="loading"){ document.addEventListener("DOMContentLoaded",mk); } else { mk(); }\n'
+                          '})();\n'
+                          '</script>\n')
+                    s = s.replace('</head>', js + '</head>', 1)
+                    open(p, 'w', encoding='utf-8').write(s)
+                    print('кнопка «✕ Закрыть PDF» вшита в просмотрщик')
+                else:
+                    print('кнопка закрытия уже есть')
+            PY
           fi
 
       - name: Restore keystore cache
@@ -1235,7 +1265,7 @@ jobs:
           path: ksstore
           key: unlex-keystore-v1
 
-      - name: Patch template (PDF opens in-app + WebView settings)
+      - name: Patch template (PDF + Apps + keyboard workaround)
         run: |
           set -e
           cd "$PROJ"
@@ -1285,6 +1315,20 @@ jobs:
               print('WebView: JS, DOM-хранилище, file://, смешанный контент — включены')
           else:
               print('WebView: настройки уже есть')
+          if 'UNLEX_APPS_REG' not in s:
+              reg = '@V@.addJavascriptInterface(new AppsBridge(this), "Apps");\n'
+              s = s[:ins] + '// UNLEX_APPS_REG\n' + reg + s[ins:]
+              ins += len('// UNLEX_APPS_REG\n' + reg)
+              print('Apps bridge зарегистрирован — кнопка «Приложения Android» заработает в собранных APK')
+          else:
+              print('Apps bridge уже зарегистрирован')
+          if 'UNLEX_KBFIX' not in s:
+              kb = 'AndroidBug5497Workaround.assistActivity(this);\n'
+              s = s[:ins] + '// UNLEX_KBFIX\n' + kb + s[ins:]
+              ins += len('// UNLEX_KBFIX\n' + kb)
+              print('клавиатура: workaround 5497 вшит — окно сжимается под клавиатуру даже в fullscreen')
+          else:
+              print('клавиатура: workaround уже есть')
           if 'UNLEX_PDF_GUARD' not in s:
               dl = ('@V@.setDownloadListener(new android.webkit.DownloadListener(){\n'
                     'public void onDownloadStart(String u, String ua, String cd, String mt, long ln){\n'
@@ -1296,22 +1340,31 @@ jobs:
                     'if(lu.startsWith("data:")){\n'
                     'int c = u.indexOf(\',\');\n'
                     'byte[] raw = android.util.Base64.decode(u.substring(c + 1), android.util.Base64.DEFAULT);\n'
-                    'java.io.File f = new java.io.File(getCacheDir(), "export_" + System.currentTimeMillis() + ".pdf");\n'
+                    'java.io.File dlDir = @V@.getContext().getExternalFilesDir(null);\n'
+                    'if (dlDir == null) dlDir = getCacheDir();\n'
+                    'java.io.File dd = new java.io.File(dlDir, "Download");\n'
+                    'dd.mkdirs();\n'
+                    'java.io.File f = new java.io.File(dd, "doc_" + System.currentTimeMillis() + ".pdf");\n'
                     'java.io.FileOutputStream fo = new java.io.FileOutputStream(f);\n'
                     'fo.write(raw); fo.close();\n'
+                    'android.widget.Toast.makeText(@V@.getContext(), "PDF сохранён: " + f.getAbsolutePath(), android.widget.Toast.LENGTH_LONG).show();\n'
                     '@V@.loadUrl("file:///android_asset/pdfjs/web/viewer.html?file=" + android.net.Uri.encode(f.getAbsolutePath(), "/"));\n'
                     '} else if(lu.contains(".pdf")){\n'
                     'String p = u.replaceFirst("(?i)^file://", "");\n'
                     '@V@.loadUrl("file:///android_asset/pdfjs/web/viewer.html?file=" + android.net.Uri.encode(p, "/"));\n'
                     '} else {\n'
-                    'android.widget.Toast.makeText(@V@.getContext(), "Файл сохраняется в кэш приложения", android.widget.Toast.LENGTH_SHORT).show();\n'
+                    'java.io.File dlDir2 = @V@.getContext().getExternalFilesDir(null);\n'
+                    'if (dlDir2 == null) dlDir2 = getCacheDir();\n'
+                    'java.io.File dd2 = new java.io.File(dlDir2, "Download");\n'
+                    'dd2.mkdirs();\n'
+                    'android.widget.Toast.makeText(@V@.getContext(), "Файл сохраняется: " + dd2.getAbsolutePath(), android.widget.Toast.LENGTH_LONG).show();\n'
                     '}\n'
                     '}catch(Throwable t){}\n'
                     '}\n'
                     '});\n').replace('@V@', view)
               s = s[:ins] + '\n// UNLEX_PDF_GUARD\n' + dl + s[ins:]
               ins += len('\n// UNLEX_PDF_GUARD\n' + dl)
-              print('PDF guard вшит (WebView=' + view + ')')
+              print('PDF guard вшит (WebView=' + view + ', сохранение в видимую папку Download)')
           else:
               print('PDF guard уже вшит')
           guard_js = ('(function(){ if(window.__unlexPdf) return; window.__unlexPdf = 1;\n'
@@ -1348,6 +1401,50 @@ jobs:
               print('JS-перехватчик вшит в onPageFinished')
           else:
               print('предупреждение: onPageFinished не найден — blob-экспорты будут работать только через DownloadListener')
+          if 'class AndroidBug5497Workaround' not in s:
+              helper = ('\n\nclass AndroidBug5497Workaround {\n'
+                  '    private android.view.View mChildOfContent;\n'
+                  '    private int usableHeightPrevious;\n'
+                  '    private android.view.ViewGroup.LayoutParams frameLayoutParams;\n\n'
+                  '    public static void assistActivity(android.app.Activity activity) {\n'
+                  '        new AndroidBug5497Workaround(activity);\n'
+                  '    }\n\n'
+                  '    private AndroidBug5497Workaround(android.app.Activity activity) {\n'
+                  '        try {\n'
+                  '        android.widget.FrameLayout content = (android.widget.FrameLayout) activity.findViewById(android.R.id.content);\n'
+                  '        if (content == null || content.getChildCount() == 0) return;\n'
+                  '        mChildOfContent = content.getChildAt(0);\n'
+                  '        frameLayoutParams = mChildOfContent.getLayoutParams();\n'
+                  '        mChildOfContent.getViewTreeObserver().addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener() {\n'
+                  '            public void onGlobalLayout() {\n'
+                  '                try { possiblyResizeChildrenOfContent(); } catch (Throwable t) {}\n'
+                  '            }\n'
+                  '        });\n'
+                  '        usableHeightPrevious = computeUsableHeight();\n'
+                  '        } catch (Throwable t) {}\n'
+                  '    }\n\n'
+                  '    private void possiblyResizeChildrenOfContent() {\n'
+                  '        int usableHeightNow = computeUsableHeight();\n'
+                  '        if (usableHeightNow != usableHeightPrevious) {\n'
+                  '            int usableHeightSansKeyboard = mChildOfContent.getRootView().getHeight();\n'
+                  '            int heightDifference = usableHeightSansKeyboard - usableHeightNow;\n'
+                  '            if (heightDifference > (usableHeightSansKeyboard / 4)) {\n'
+                  '                frameLayoutParams.height = usableHeightSansKeyboard - heightDifference;\n'
+                  '            } else {\n'
+                  '                frameLayoutParams.height = usableHeightSansKeyboard;\n'
+                  '            }\n'
+                  '            mChildOfContent.requestLayout();\n'
+                  '            usableHeightPrevious = usableHeightNow;\n'
+                  '        }\n'
+                  '    }\n\n'
+                  '    private int computeUsableHeight() {\n'
+                  '        android.graphics.Rect r = new android.graphics.Rect();\n'
+                  '        mChildOfContent.getWindowVisibleDisplayFrame(r);\n'
+                  '        return (r.bottom - r.top);\n'
+                  '    }\n'
+                  '}\n')
+              s = s + helper
+              print('класс AndroidBug5497Workaround добавлен в шаблон')
           open(p, 'w', encoding='utf-8').write(s)
           print('Шаблон полностью пропатчен')
           PY
@@ -1447,7 +1544,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/d8" --release --min-api 21 --lib "$AJ" \
             --output /tmp/tdex /tmp/tcls/com/unlex/app/*.class
           cp /tmp/tdex/classes.dex assets/engine/template.dex
-          echo "template.dex ready (chooser + saveFile + roles + fullscreen + Apps + PDF + WebView settings): $(ls -l assets/engine/template.dex)"
+          echo "template.dex ready (chooser + saveFile + roles + fullscreen + Apps + PDF + keyboard): $(ls -l assets/engine/template.dex)"
 
           python3 - <<'PY'
           import re
