@@ -594,8 +594,15 @@ jobs:
                   s = s[:i]
                   break
               s = s[:i] + s[j + len('# UNLEX_WWW_GUARD_END'):]
+          while '# UNLEX_DLCOPY' in s:
+              i = s.find('# UNLEX_DLCOPY')
+              j = s.find('# UNLEX_DLCOPY', i + 1)
+              if j == -1:
+                  s = s[:i]
+                  break
+              s = s[:i] + s[j + len('# UNLEX_DLCOPY'):]
           open('assets/engine/build.sh', 'w', encoding='utf-8').write(s)
-          print('build.sh patched: paths, libaapt.so, icon, pdf.js, aapt add cwd, old WWW guards stripped')
+          print('build.sh patched: paths, libaapt.so, icon, pdf.js, aapt add cwd, old guards stripped')
           PY
 
           python3 - <<'PY'
@@ -665,10 +672,15 @@ jobs:
                   '  DEST="/sdcard/Download"\n'
                   '  mkdir -p "$DEST" 2>/dev/null\n'
                   '  BN=$(basename "$APKFILE")\n'
-                  '  if cp -f "$APKFILE" "$DEST/$BN" 2>/tmp/unlex_cp.err; then\n'
-                  '    echo "[движок] APK в Загрузках: $DEST/$BN ($(wc -c < "$DEST/$BN") байт) — проверено"\n'
+                  '  CPERR="$WORK/unlex_cp.err"\n'
+                  '  if cp -f "$APKFILE" "$DEST/$BN" 2>"$CPERR"; then\n'
+                  '    if [ -f "$DEST/$BN" ]; then\n'
+                  '      echo "[движок] APK в Загрузках: $DEST/$BN ($(wc -c < "$DEST/$BN") байт) — проверено"\n'
+                  '    else\n'
+                  '      echo "[ошибка] копирование не сработало: файл в $DEST не появился"\n'
+                  '    fi\n'
                   '  else\n'
-                  '    echo "[ошибка] копия в Загрузки не удалась: $(cat /tmp/unlex_cp.err 2>/dev/null)"\n'
+                  '    echo "[ошибка] копия в Загрузки не удалась: $(cat "$CPERR" 2>/dev/null)"\n'
                   '    echo "[ошибка] разрешите конструктору доступ ко всем файлам: Настройки → Приложения → Унлэкс Конструктор → Разрешения → Файлы и мультимедиа → Все файлы"\n'
                   '  fi\n'
                   'else\n'
@@ -688,7 +700,7 @@ jobs:
                   lines.insert(idx, guard)
                   s = ''.join(lines)
               open(p, 'w', encoding='utf-8').write(s)
-              print('build.sh: надёжное копирование APK в Загрузки добавлено (с проверкой и понятной ошибкой)')
+              print('build.sh: надёжное копирование APK в Загрузки добавлено (без /tmp)')
           PY
 
           python3 - <<'PY'
