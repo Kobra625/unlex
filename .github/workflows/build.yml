@@ -1,4 +1,122 @@
-name: build-apk
+      - name: Notes keyboard shim (visible typing area)
+        run: |
+          set -e
+          cd "$PROJ"
+
+          cat > assets/engine/kb_shim.html <<'EOF'
+          <script id="UNLEX_KB_SHIM">
+          (function(){
+            if(window.__unlexKbShim) return;
+            window.__unlexKbShim = 1;
+            var vv = window.visualViewport;
+            if(!vv) return;
+            function isEditable(el){
+              if(!el) return false;
+              var t = (el.tagName || '').toLowerCase();
+              return t === 'textarea' || t === 'input' || el.isContentEditable === true;
+            }
+            var fixedEls = [];
+            function collect(){
+              fixedEls = [];
+              var vh = window.innerHeight || document.documentElement.clientHeight;
+              var vw = window.innerWidth || 1;
+              var all = document.querySelectorAll('body *');
+              for(var i = 0; i < all.length; i++){
+                var el = all[i];
+                var cs;
+                try { cs = getComputedStyle(el); } catch(e){ continue; }
+                if(cs.position !== 'fixed') continue;
+                if(cs.display === 'none' || cs.visibility === 'hidden') continue;
+                var r = el.getBoundingClientRect();
+                if(r.height >= vh * 0.85 && r.width >= vw * 0.85){
+                  fixedEls.push(el);
+                }
+              }
+            }
+            function apply(){
+              var vh = Math.round(vv.height);
+              collect();
+              for(var i = 0; i < fixedEls.length; i++){
+                var el = fixedEls[i];
+                if(el.__unlexH === undefined || el.__unlexH === null){
+                  el.__unlexH = el.style.height || '';
+                }
+                el.style.height = vh + 'px';
+              }
+            }
+            function reset(){
+              for(var i = 0; i < fixedEls.length; i++){
+                var el = fixedEls[i];
+                el.style.height = el.__unlexH || '';
+                el.__unlexH = null;
+              }
+              fixedEls = [];
+            }
+            vv.addEventListener('resize', function(){
+              if(isEditable(document.activeElement)) apply(); else reset();
+            });
+            document.addEventListener('focusin', function(e){
+              if(!isEditable(e.target)) return;
+              apply();
+              setTimeout(function(){
+                var el = document.activeElement;
+                if(isEditable(el)){
+                  try { el.scrollIntoView({block:'center'}); } catch(err){}
+                }
+              }, 300);
+            }, true);
+            document.addEventListener('focusout', function(){
+              setTimeout(reset, 450);
+            }, true);
+          })();
+          </script>
+          EOF
+
+          python3 - <<'PY'
+          p = 'assets/engine/build.sh'
+          s = open(p, encoding='utf-8').read()
+          if 'UNLEX_KB_SHIM' in s:
+              print('build.sh: шим клавиатуры уже есть')
+          else:
+              guard = (
+                  '# UNLEX_KB_SHIM\n'
+                  'if [ -f "$ENGINE/kb_shim.html" ] && [ -f "$OUT/assets/www/index.html" ]; then\n'
+                  '  if ! grep -q UNLEX_KB_SHIM "$OUT/assets/www/index.html"; then\n'
+                  '    sed -i "/<head>/r $ENGINE/kb_shim.html" "$OUT/assets/www/index.html" 2>/dev/null\n'
+                  '    grep -q UNLEX_KB_SHIM "$OUT/assets/www/index.html" && echo "[движок] шим клавиатуры вшит — поля ввода остаются видимыми"\n'
+                  '  fi\n'
+                  'fi\n'
+                  '# UNLEX_KB_SHIM\n'
+              )
+              lines = s.splitlines(True)
+              idx = None
+              for i, ln in enumerate(lines):
+                  if '"$AAPT"' in ln and 'package' in ln:
+                      idx = i
+                      break
+              if idx is None:
+                  s = s + guard
+              else:
+                  lines.insert(idx, guard)
+                  s = ''.join(lines)
+              open(p, 'w', encoding='utf-8').write(s)
+              print('build.sh: шим клавиатуры добавлен')
+          PY
+
+          python3 - <<'PY'
+          s = open('BuilderBridge.java', encoding='utf-8').read()
+          if 'kb_shim.html' in s:
+              print('BuilderBridge: kb_shim уже переносится')
+          else:
+              anchor = 'try { copyAsset("engine/apps_shim.html", new File(engineDir(), "apps_shim.html")); } catch (Throwable t) {}'
+              if anchor in s:
+                  s = s.replace(anchor, anchor + '\n        try { copyAsset("engine/kb_shim.html", new File(engineDir(), "kb_shim.html")); } catch (Throwable t) {}', 1)
+              else:
+                  a2 = 'copyAsset("engine/apksigner.dex", new File(engineDir(), "apksigner.dex"));'
+                  s = s.replace(a2, a2 + '\n        try { copyAsset("engine/kb_shim.html", new File(engineDir(), "kb_shim.html")); } catch (Throwable t) {}', 1)
+              open('BuilderBridge.java', 'w', encoding='utf-8').write(s)
+              print('BuilderBridge: kb_shim.html переносится в движок')
+          PY name: build-apk
 on:
   push:
   workflow_dispatch:
