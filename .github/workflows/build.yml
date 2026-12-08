@@ -1317,7 +1317,7 @@ jobs:
           else:
               print('WebView: настройки уже есть')
           if 'UNLEX_APPS_REG' not in s:
-              reg = '@V@.addJavascriptInterface(new AppsBridge(this), "Apps");\n'
+              reg = '@V@.addJavascriptInterface(new AppsBridge(this), "Apps");\n'.replace('@V@', view)
               s = s[:ins] + '// UNLEX_APPS_REG\n' + reg + s[ins:]
               ins += len('// UNLEX_APPS_REG\n' + reg)
               print('Apps bridge зарегистрирован — кнопка «Приложения Android» заработает в собранных APK')
@@ -1402,6 +1402,9 @@ jobs:
               print('JS-перехватчик вшит в onPageFinished')
           else:
               print('предупреждение: onPageFinished не найден — blob-экспорты будут работать только через DownloadListener')
+          if '@V@' in s:
+              s = s.replace('@V@', view)
+              print('страховка: все оставшиеся @V@ заменены на ' + view)
           if 'class AndroidBug5497Workaround' not in s:
               helper = ('\n\nclass AndroidBug5497Workaround {\n'
                   '    private android.view.View mChildOfContent;\n'
