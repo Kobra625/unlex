@@ -1227,37 +1227,38 @@ jobs:
             cp -r /tmp/pdfjs/. assets/engine/pdfjs/
             echo "файлы: $(ls assets/engine/pdfjs/build 2>/dev/null | head -5)"
             [ -f assets/engine/pdfjs/build/pdf.min.js ] && echo "pdf.min.js: OK (классическая версия с pdfjsLib)" || echo "pdf.min.js: ОТСУТСТВУЕТ"
-            python3 - <<'PY'
-            p = 'assets/engine/pdfjs/web/viewer.html'
-            try:
-                s = open(p, encoding='utf-8').read()
-            except Exception:
-                print('viewer.html не найден — кнопка закрытия не вшита')
-            else:
-                if 'UNLEX_VIEWER_CLOSE' not in s:
-                    js = ('<script id="UNLEX_VIEWER_CLOSE">\n'
-                          '(function(){\n'
-                          'function mk(){\n'
-                          '  if(document.getElementById("unlexCloseBtn")) return;\n'
-                          '  var b=document.createElement("button");\n'
-                          '  b.id="unlexCloseBtn";\n'
-                          '  b.textContent="\\u2716 Закрыть PDF";\n'
-                          '  b.style.cssText="position:fixed;top:6px;left:6px;z-index:2147483646;background:#6A1B9A;color:#fff;border:2px solid #fff;border-radius:10px;padding:9px 14px;font-size:14px;font-family:sans-serif;box-shadow:0 3px 10px rgba(0,0,0,.6)";\n'
-                          '  b.onclick=function(){\n'
-                          '    try{ if(history.length>1){ history.back(); } else { location.href="about:blank"; } }catch(e){}\n'
-                          '  };\n'
-                          '  (document.body||document.documentElement).appendChild(b);\n'
-                          '}\n'
-                          'if(document.readyState==="loading"){ document.addEventListener("DOMContentLoaded",mk); } else { mk(); }\n'
-                          '})();\n'
-                          '</script>\n')
-                    s = s.replace('</head>', js + '</head>', 1)
-                    open(p, 'w', encoding='utf-8').write(s)
-                    print('кнопка «✕ Закрыть PDF» вшита в просмотрщик')
-                else:
-                    print('кнопка закрытия уже есть')
-            PY
           fi
+          cat > /tmp/closebtn.py <<'EOF'
+          import os
+          p = 'assets/engine/pdfjs/web/viewer.html'
+          if not os.path.exists(p):
+              print('viewer.html не найден — кнопка закрытия не вшита')
+          else:
+              s = open(p, encoding='utf-8').read()
+              if 'UNLEX_VIEWER_CLOSE' not in s:
+                  js = ('<script id="UNLEX_VIEWER_CLOSE">\n'
+                        '(function(){\n'
+                        'function mk(){\n'
+                        '  if(document.getElementById("unlexCloseBtn")) return;\n'
+                        '  var b=document.createElement("button");\n'
+                        '  b.id="unlexCloseBtn";\n'
+                        '  b.textContent="\\u2716 Закрыть PDF";\n'
+                        '  b.style.cssText="position:fixed;top:6px;left:6px;z-index:2147483646;background:#6A1B9A;color:#fff;border:2px solid #fff;border-radius:10px;padding:9px 14px;font-size:14px;font-family:sans-serif;box-shadow:0 3px 10px rgba(0,0,0,.6)";\n'
+                        '  b.onclick=function(){\n'
+                        '    try{ if(history.length>1){ history.back(); } else { location.href="about:blank"; } }catch(e){}\n'
+                        '  };\n'
+                        '  (document.body||document.documentElement).appendChild(b);\n'
+                        '}\n'
+                        'if(document.readyState==="loading"){ document.addEventListener("DOMContentLoaded",mk); } else { mk(); }\n'
+                        '})();\n'
+                        '</script>\n')
+                  s = s.replace('</head>', js + '</head>', 1)
+                  open(p, 'w', encoding='utf-8').write(s)
+                  print('кнопка «✕ Закрыть PDF» вшита в просмотрщик')
+              else:
+                  print('кнопка закрытия уже есть')
+          EOF
+          python3 /tmp/closebtn.py
 
       - name: Restore keystore cache
         uses: actions/cache@v4
