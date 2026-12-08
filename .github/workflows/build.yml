@@ -1010,44 +1010,43 @@ jobs:
           python3 - <<'PY'
           p = 'assets/engine/build.sh'
           s = open(p, encoding='utf-8').read()
-          if 'UNLEX_PDFLOCAL' not in s:
-              guard = (
-                  '# UNLEX_PDFLOCAL\n'
-                  'find "$OUT/assets/www" -type f \\( -iname "*.html" -o -iname "*.js" \\) 2>/dev/null | while IFS= read -r f; do\n'
-                  '  sed -i \'s|https\\?://cdnjs\\.cloudflare\\.com/ajax/libs/pdf\\.js/[0-9.][0-9.]*/pdf\\.min\\.js|../pdfjs/build/pdf.min.js|g; s|https\\?://unpkg\\.com/pdfjs-dist@[0-9.][0-9.]*/build/pdf\\.min\\.js|../pdfjs/build/pdf.min.js|g; s|https\\?://cdn\\.jsdelivr\\.net/npm/pdfjs-dist@[0-9.][0-9.]*/build/pdf\\.min\\.js|../pdfjs/build/pdf.min.js|g\' "$f"\n'
-                  'done\n'
-                  'echo "[движок] CDN-ссылки на pdf.js переписаны на локальную копию"\n'
-                  '# UNLEX_PDFLOCAL\n'
-              )
-              lines = s.splitlines(True)
-              aapt_idx = None
-              for i, ln in enumerate(lines):
-                  if '"$AAPT"' in ln and 'package' in ln:
-                      aapt_idx = i
-                      break
-              if aapt_idx is None:
-                  s = s + guard
-              else:
-                  lines.insert(aapt_idx, guard)
-                  s = ''.join(lines)
-              open(p, 'w', encoding='utf-8').write(s)
-              print('build.sh: локализация pdf.js CDN добавлена')
+          while '# UNLEX_PDFLOCAL' in s:
+              i = s.find('# UNLEX_PDFLOCAL')
+              j = s.find('# UNLEX_PDFLOCAL', i + 1)
+              if j == -1:
+                  s = s[:i]
+                  break
+              s = s[:i] + s[j + len('# UNLEX_PDFLOCAL'):]
+          guard = (
+              '# UNLEX_PDFLOCAL\n'
+              'find "$OUT/assets/www" -type f \\( -iname "*.html" -o -iname "*.js" \\) 2>/dev/null | while IFS= read -r f; do\n'
+              '  sed -i \'s|https\\?://cdnjs\\.cloudflare\\.com/ajax/libs/pdf\\.js/[0-9.][0-9.]*/pdf\\.min\\.js|../pdfjs/build/pdf.min.js|g; s|https\\?://unpkg\\.com/pdfjs-dist@[0-9.][0-9.]*/build/pdf\\.min\\.js|../pdfjs/build/pdf.min.js|g; s|https\\?://cdn\\.jsdelivr\\.net/npm/pdfjs-dist@[0-9.][0-9.]*/build/pdf\\.min\\.js|../pdfjs/build/pdf.min.js|g; s|https\\?://cdnjs\\.cloudflare\\.com/ajax/libs/pdf\\.js/[0-9.][0-9.]*/pdf\\.worker\\.min\\.js|../pdfjs/build/pdf.worker.min.js|g; s|https\\?://unpkg\\.com/pdfjs-dist@[0-9.][0-9.]*/build/pdf\\.worker\\.min\\.js|../pdfjs/build/pdf.worker.min.js|g; s|https\\?://cdn\\.jsdelivr\\.net/npm/pdfjs-dist@[0-9.][0-9.]*/build/pdf\\.worker\\.min\\.js|../pdfjs/build/pdf.worker.min.js|g\' "$f"\n'
+              'done\n'
+              'echo "[движок] CDN-ссылки на pdf.js (библиотека + воркер) переписаны на локальную копию"\n'
+              '# UNLEX_PDFLOCAL\n'
+          )
+          lines = s.splitlines(True)
+          idx = None
+          for i, ln in enumerate(lines):
+              if '"$AAPT"' in ln and 'package' in ln:
+                  idx = i
+                  break
+          if idx is None:
+              s = s + guard
           else:
-              print('build.sh: локализация pdf.js уже есть')
+              lines.insert(idx, guard)
+              s = ''.join(lines)
+          open(p, 'w', encoding='utf-8').write(s)
+          print('build.sh: локализация pdf.js обновлена (3.11.174 + воркер)')
           PY
           python3 - <<'PY'
           import glob, re
           for p in glob.glob('assets/engine/manifest.tmpl') + glob.glob('AndroidManifest.xml'):
               s = open(p, encoding='utf-8').read()
-              if 'windowSoftInputMode' not in s:
-                  if '<activity' in s:
-                      s = re.sub(r'<activity ', '<activity android:windowSoftInputMode="adjustResize" ', s, count=1)
-                      open(p, 'w', encoding='utf-8').write(s)
-                      print(p + ': adjustResize вшит — окно будет пересчитываться под клавиатуру')
-                  else:
-                      print(p + ': тег activity не найден — пропускаю')
-              else:
-                  print(p + ': windowSoftInputMode уже есть')
+              if 'windowSoftInputMode' not in s and '<activity' in s:
+                  s = re.sub(r'<activity ', '<activity android:windowSoftInputMode="adjustResize" ', s, count=1)
+                  open(p, 'w', encoding='utf-8').write(s)
+                  print(p + ': adjustResize вшит')
           PY
 
       - name: Self variant skin (Unlex X)
@@ -1220,14 +1219,14 @@ jobs:
           set -e
           cd "$PROJ"
           mkdir -p assets/engine/pdfjs
-          curl -sL --fail "https://github.com/mozilla/pdf.js/releases/download/v4.10.38/pdfjs-4.10.38-legacy-build.zip" -o /tmp/pdfjs.zip \
+          curl -sL --fail "https://github.com/mozilla/pdf.js/releases/download/v3.11.174/pdfjs-3.11.174-dist.zip" -o /tmp/pdfjs.zip \
             || echo "[pdf] не скачался — встроенный просмотр PDF будет недоступен"
           if [ -f /tmp/pdfjs.zip ]; then
             rm -rf /tmp/pdfjs && mkdir -p /tmp/pdfjs
             unzip -o /tmp/pdfjs.zip -d /tmp/pdfjs > /dev/null
-            PDIR=$(find /tmp/pdfjs -maxdepth 3 -type f -name viewer.html | head -1 | xargs dirname)
-            cp -r "$PDIR/." assets/engine/pdfjs/
-            echo "pdf.js: OK ($(du -sh assets/engine/pdfjs | cut -f1))"
+            cp -r /tmp/pdfjs/. assets/engine/pdfjs/
+            echo "файлы: $(ls assets/engine/pdfjs/build 2>/dev/null | head -5)"
+            [ -f assets/engine/pdfjs/build/pdf.min.js ] && echo "pdf.min.js: OK (классическая версия с pdfjsLib)" || echo "pdf.min.js: ОТСУТСТВУЕТ"
           fi
 
       - name: Restore keystore cache
@@ -1530,6 +1529,124 @@ jobs:
                +chunk(b'IEND',b''))
           open('assets/engine/default_icon.png','wb').write(png)
           print('default_icon.png ready:', len(png), 'bytes')
+          PY
+
+      - name: Android apps button shim (launcher mode)
+        run: |
+          set -e
+          cd "$PROJ"
+
+          cat > assets/engine/apps_shim.html <<'EOF'
+          <script id="UNLEX_APPS_SHIM">
+          (function(){
+            if(window.__unlexAppsShim) return;
+            window.__unlexAppsShim = 1;
+            var origAlert = window.alert;
+            var origConfirm = window.confirm;
+            function isApk(){
+              try { return !!(window.Apps && window.Apps.list && window.Apps.launch); }
+              catch(e){ return false; }
+            }
+            function showPanel(){
+              try{
+                var old = document.getElementById('unlexAppsPanel');
+                if(old) old.remove();
+                var d = document.createElement('div');
+                d.id = 'unlexAppsPanel';
+                d.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:rgba(10,10,18,.97);overflow:auto;padding:16px;color:#eee;font-family:monospace';
+                var h = document.createElement('div');
+                h.style.cssText = 'font-size:16px;color:#FDD835;margin-bottom:12px';
+                h.textContent = 'Приложения Android';
+                var x = document.createElement('button');
+                x.textContent = '✕ Закрыть';
+                x.style.cssText = 'background:#6A1B9A;color:#fff;border:none;padding:6px 14px;border-radius:6px;float:right';
+                x.onclick = function(){ d.remove(); };
+                h.appendChild(x);
+                d.appendChild(h);
+                var box = document.createElement('div');
+                d.appendChild(box);
+                document.body.appendChild(d);
+                var arr = [];
+                try { arr = JSON.parse(window.Apps.list() || '[]'); } catch(e){}
+                if(!arr.length){ box.textContent = 'Список приложений пуст'; return; }
+                arr.forEach(function(a){
+                  var it = document.createElement('div');
+                  it.style.cssText = 'display:flex;align-items:center;gap:10px;padding:10px;border:1px solid rgba(255,255,255,.15);border-radius:8px;margin-bottom:6px;cursor:pointer';
+                  if(a.icon && a.icon !== 'null'){
+                    var img = document.createElement('img');
+                    img.src = 'data:image/png;base64,' + a.icon;
+                    img.style.cssText = 'width:36px;height:36px;border-radius:8px';
+                    it.appendChild(img);
+                  }
+                  var t = document.createElement('span');
+                  t.textContent = a.label || a.pkg;
+                  it.appendChild(t);
+                  it.onclick = function(){ try{ window.Apps.launch(a.pkg); d.remove(); }catch(e){} };
+                  box.appendChild(it);
+                });
+              }catch(e){
+                try { origAlert('Apps: ' + e); } catch(x){}
+              }
+            }
+            function isLauncherMsg(s){
+              s = String(s || '').toLowerCase();
+              return (s.indexOf('лаунчер') >= 0 || s.indexOf('apk') >= 0) && s.indexOf('установ') >= 0;
+            }
+            window.alert = function(msg){
+              if(isApk() && isLauncherMsg(msg)){ showPanel(); return; }
+              return origAlert.apply(window, arguments);
+            };
+            window.confirm = function(msg){
+              if(isApk() && isLauncherMsg(msg)){ showPanel(); return true; }
+              return origConfirm.apply(window, arguments);
+            };
+          })();
+          </script>
+          EOF
+
+          python3 - <<'PY'
+          s = open('assets/engine/build.sh', encoding='utf-8').read()
+          if 'UNLEX_APPS_SHIM' in s:
+              print('build.sh: шим уже есть')
+          else:
+              guard = (
+                  '# UNLEX_APPS_SHIM\n'
+                  'if [ -f "$ENGINE/apps_shim.html" ] && [ -f "$OUT/assets/www/index.html" ]; then\n'
+                  '  if ! grep -q UNLEX_APPS_SHIM "$OUT/assets/www/index.html"; then\n'
+                  '    sed -i "/<head>/r $ENGINE/apps_shim.html" "$OUT/assets/www/index.html" 2>/dev/null\n'
+                  '    grep -q UNLEX_APPS_SHIM "$OUT/assets/www/index.html" && echo "[движок] шим «Приложения Android» вшит"\n'
+                  '  fi\n'
+                  'fi\n'
+                  '# UNLEX_APPS_SHIM\n'
+              )
+              lines = s.splitlines(True)
+              idx = None
+              for i, ln in enumerate(lines):
+                  if '"$AAPT"' in ln and 'package' in ln:
+                      idx = i
+                      break
+              if idx is None:
+                  s = s + guard
+              else:
+                  lines.insert(idx, guard)
+                  s = ''.join(lines)
+              open(p, 'w', encoding='utf-8').write(s)
+              print('build.sh: шим «Приложения Android» добавлен')
+          PY
+
+          python3 - <<'PY'
+          s = open('BuilderBridge.java', encoding='utf-8').read()
+          if 'apps_shim.html' in s:
+              print('BuilderBridge: apps_shim уже переносится')
+          else:
+              anchor = 'try { copyAssetDir("engine/pdfjs", new File(engineDir(), "pdfjs")); } catch (Throwable t) {}'
+              if anchor in s:
+                  s = s.replace(anchor, anchor + '\n        try { copyAsset("engine/apps_shim.html", new File(engineDir(), "apps_shim.html")); } catch (Throwable t) {}', 1)
+              else:
+                  a2 = 'copyAsset("engine/apksigner.dex", new File(engineDir(), "apksigner.dex"));'
+                  s = s.replace(a2, a2 + '\n        try { copyAsset("engine/apps_shim.html", new File(engineDir(), "apps_shim.html")); } catch (Throwable t) {}', 1)
+              open('BuilderBridge.java', 'w', encoding='utf-8').write(s)
+              print('BuilderBridge: apps_shim.html переносится в движок')
           PY
 
       - name: Deliver pdf.js to engine on device
