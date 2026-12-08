@@ -655,6 +655,45 @@ jobs:
           python3 - <<'PY'
           p = 'assets/engine/build.sh'
           s = open(p, encoding='utf-8').read()
+          if 'UNLEX_DLCOPY' in s:
+              print('копирование в Загрузки уже исправлено')
+          else:
+              guard = (
+                  '# UNLEX_DLCOPY\n'
+                  'APKFILE=$(ls -t "$OUT"/*.apk 2>/dev/null | head -1)\n'
+                  'if [ -n "$APKFILE" ] && [ -f "$APKFILE" ]; then\n'
+                  '  DEST="/sdcard/Download"\n'
+                  '  mkdir -p "$DEST" 2>/dev/null\n'
+                  '  BN=$(basename "$APKFILE")\n'
+                  '  if cp -f "$APKFILE" "$DEST/$BN" 2>/tmp/unlex_cp.err; then\n'
+                  '    echo "[движок] APK в Загрузках: $DEST/$BN ($(wc -c < "$DEST/$BN") байт) — проверено"\n'
+                  '  else\n'
+                  '    echo "[ошибка] копия в Загрузки не удалась: $(cat /tmp/unlex_cp.err 2>/dev/null)"\n'
+                  '    echo "[ошибка] разрешите конструктору доступ ко всем файлам: Настройки → Приложения → Унлэкс Конструктор → Разрешения → Файлы и мультимедиа → Все файлы"\n'
+                  '  fi\n'
+                  'else\n'
+                  '  echo "[ошибка] не нашёл готовый APK в $OUT — содержимое: $(ls -la "$OUT" 2>/dev/null | head -10)"\n'
+                  'fi\n'
+                  '# UNLEX_DLCOPY\n'
+              )
+              lines = s.splitlines(True)
+              idx = None
+              for i, ln in enumerate(lines):
+                  if 'копия в Загрузках' in ln:
+                      idx = i
+                      break
+              if idx is None:
+                  s = s + guard
+              else:
+                  lines.insert(idx, guard)
+                  s = ''.join(lines)
+              open(p, 'w', encoding='utf-8').write(s)
+              print('build.sh: надёжное копирование APK в Загрузки добавлено (с проверкой и понятной ошибкой)')
+          PY
+
+          python3 - <<'PY'
+          p = 'assets/engine/build.sh'
+          s = open(p, encoding='utf-8').read()
           lines = s.splitlines(True)
           aapt_idx = None
           for i, ln in enumerate(lines):
