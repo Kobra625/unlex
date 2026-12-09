@@ -560,7 +560,7 @@ jobs:
                   s = s[:j] + '\n    <uses-permission android:name="%s"/>' % perm + s[j:]
                   changed = True
           open(p, 'w', encoding='utf-8').write(s)
-          print('manifest.tmpl: INTERNET', 'добавлен' if changed else 'уже был — все будущие APK получат интернет')
+          print('manifest.tmpl: INTERNET', 'добавлен' if changed else 'уже был')
           PY
 
           python3 - <<'PY'
@@ -580,8 +580,6 @@ jobs:
               'AAPT="$BIN/aapt"\nif [ -n "$NATIVE_DIR" ] && [ -f "$NATIVE_DIR/libaapt.so" ]; then AAPT="$NATIVE_DIR/libaapt.so"; fi')
           for name in ('manifest.tmpl', 'mods-loader.js', 'template.dex', 'apksigner.dex'):
               s = s.replace('"$BIN/%s"' % name, '"$ENGINE/%s"' % name)
-          s = s.replace('echo "[движок] копирую сайт из $WWW_DIR"',
-              'echo "[движок] копирую сайт из $WWW_DIR"\n[ -d "$ENGINE/pdfjs" ] && cp -r "$ENGINE/pdfjs" "$OUT/assets/pdfjs" 2>/dev/null\n[ -d "$OUT/assets/pdfjs" ] && echo "[движок] pdf.js вшит"', 1)
           s = s.replace(
               'echo "[движок] иконки нет — будет заглушка из res шаблона"',
               'mkdir -p "$OUT/res/mipmap" && cp "$ENGINE/default_icon.png" "$OUT/res/mipmap/ic_launcher.png"')
@@ -602,7 +600,7 @@ jobs:
                   break
               s = s[:i] + s[j + len('# UNLEX_DLCOPY'):]
           open('assets/engine/build.sh', 'w', encoding='utf-8').write(s)
-          print('build.sh patched: paths, libaapt.so, icon, pdf.js, aapt add cwd, old guards stripped')
+          print('build.sh patched: paths, libaapt.so, icon, aapt add cwd, old guards stripped')
           PY
 
           python3 - <<'PY'
@@ -834,6 +832,7 @@ jobs:
                   '    for f in aapt android.jar unlex.keystore; do cp "$BIN/$f" "$OUT/assets/bin/$f" 2>/dev/null; done\n'
                   '    cp "$KEYS" "$OUT/assets/unlex.keystore" 2>/dev/null\n'
                   '    cp -r "$ENGINE/." "$OUT/assets/engine/" 2>/dev/null\n'
+                  '    mkdir -p "$OUT/assets/selfsrc" && cp -r "$ENGINE/selfsrc/." "$OUT/assets/selfsrc/" 2>/dev/null\n'
                   '  fi\n'
                   '  echo "[движок] нативный режим: найдены исходники Java"\n'
                   'else\n'
@@ -1054,52 +1053,6 @@ jobs:
           PY
           sh -n assets/engine/build.sh && echo "синтаксис build.sh: OK" || { echo "FATAL синтаксис build.sh"; sh -n assets/engine/build.sh; exit 1; }
 
-      - name: Localize pdf.js CDN + keyboard fix
-        run: |
-          set -e
-          cd "$PROJ"
-          python3 - <<'PY'
-          p = 'assets/engine/build.sh'
-          s = open(p, encoding='utf-8').read()
-          while '# UNLEX_PDFLOCAL' in s:
-              i = s.find('# UNLEX_PDFLOCAL')
-              j = s.find('# UNLEX_PDFLOCAL', i + 1)
-              if j == -1:
-                  s = s[:i]
-                  break
-              s = s[:i] + s[j + len('# UNLEX_PDFLOCAL'):]
-          guard = (
-              '# UNLEX_PDFLOCAL\n'
-              'find "$OUT/assets/www" -type f \\( -iname "*.html" -o -iname "*.js" \\) 2>/dev/null | while IFS= read -r f; do\n'
-              '  sed -i \'s|https\\?://cdnjs\\.cloudflare\\.com/ajax/libs/pdf\\.js/[0-9.][0-9.]*/pdf\\.min\\.js|../pdfjs/build/pdf.min.js|g; s|https\\?://unpkg\\.com/pdfjs-dist@[0-9.][0-9.]*/build/pdf\\.min\\.js|../pdfjs/build/pdf.min.js|g; s|https\\?://cdn\\.jsdelivr\\.net/npm/pdfjs-dist@[0-9.][0-9.]*/build/pdf\\.min\\.js|../pdfjs/build/pdf.min.js|g; s|https\\?://cdnjs\\.cloudflare\\.com/ajax/libs/pdf\\.js/[0-9.][0-9.]*/pdf\\.worker\\.min\\.js|../pdfjs/build/pdf.worker.min.js|g; s|https\\?://unpkg\\.com/pdfjs-dist@[0-9.][0-9.]*/build/pdf\\.worker\\.min\\.js|../pdfjs/build/pdf.worker.min.js|g; s|https\\?://cdn\\.jsdelivr\\.net/npm/pdfjs-dist@[0-9.][0-9.]*/build/pdf\\.worker\\.min\\.js|../pdfjs/build/pdf.worker.min.js|g\' "$f"\n'
-              'done\n'
-              'echo "[движок] CDN-ссылки на pdf.js (библиотека + воркер) переписаны на локальную копию"\n'
-              '# UNLEX_PDFLOCAL\n'
-          )
-          lines = s.splitlines(True)
-          idx = None
-          for i, ln in enumerate(lines):
-              if '"$AAPT"' in ln and 'package' in ln:
-                  idx = i
-                  break
-          if idx is None:
-              s = s + guard
-          else:
-              lines.insert(idx, guard)
-              s = ''.join(lines)
-          open(p, 'w', encoding='utf-8').write(s)
-          print('build.sh: локализация pdf.js обновлена (3.11.174 + воркер)')
-          PY
-          python3 - <<'PY'
-          import glob, re
-          for p in glob.glob('assets/engine/manifest.tmpl') + glob.glob('AndroidManifest.xml'):
-              s = open(p, encoding='utf-8').read()
-              if 'windowSoftInputMode' not in s and '<activity' in s:
-                  s = re.sub(r'<activity ', '<activity android:windowSoftInputMode="adjustResize" ', s, count=1)
-                  open(p, 'w', encoding='utf-8').write(s)
-                  print(p + ': adjustResize вшит')
-          PY
-
       - name: Self variant skin (Unlex X)
         run: |
           set -e
@@ -1200,20 +1153,7 @@ jobs:
                   '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>\n    <uses-permission android:name="android.permission.VIBRATE"/>')
           open(p, 'w', encoding='utf-8').write(s)
           print('Манифест X: метка «Унлэкс X», версия 2.2-x, VIBRATE')
-
-          p = 'assets/engine/build.sh'
-          s = open(p, encoding='utf-8').read()
-          if 'OUT/assets/selfsrc' not in s:
-              s = s.replace('cp -r "$ENGINE/." "$OUT/assets/engine/" 2>/dev/null',
-                  'cp -r "$ENGINE/." "$OUT/assets/engine/" 2>/dev/null\n'
-                  '    mkdir -p "$OUT/assets/selfsrc" && cp -r "$ENGINE/selfsrc/." "$OUT/assets/selfsrc/" 2>/dev/null')
-              open(p, 'w', encoding='utf-8').write(s)
-              print('Движок: selfsrc переносится в копию — цепочка самосборки не рвётся')
-          else:
-              print('Движок: перенос selfsrc уже есть')
           PY
-
-          echo "Скин X применён: $(grep -c 'Унлэкс X' assets/selfsrc/assets/ui/index.html) совпадений в UI"
 
       - name: Fetch toolchain (тихо)
         run: |
@@ -1265,335 +1205,142 @@ jobs:
           echo "assets/bin:"
           ls -l assets/bin
 
-      - name: Add PDF viewer (pdf.js) + close button
-        run: |
-          set -e
-          cd "$PROJ"
-          mkdir -p assets/engine/pdfjs
-          curl -sL --fail "https://github.com/mozilla/pdf.js/releases/download/v3.11.174/pdfjs-3.11.174-dist.zip" -o /tmp/pdfjs.zip \
-            || echo "[pdf] не скачался — встроенный просмотр PDF будет недоступен"
-          if [ -f /tmp/pdfjs.zip ]; then
-            rm -rf /tmp/pdfjs && mkdir -p /tmp/pdfjs
-            unzip -o /tmp/pdfjs.zip -d /tmp/pdfjs > /dev/null
-            cp -r /tmp/pdfjs/. assets/engine/pdfjs/
-            echo "файлы: $(ls assets/engine/pdfjs/build 2>/dev/null | head -5)"
-            [ -f assets/engine/pdfjs/build/pdf.min.js ] && echo "pdf.min.js: OK (классическая версия с pdfjsLib)" || echo "pdf.min.js: ОТСУТСТВУЕТ"
-          fi
-          cat > /tmp/closebtn.py <<'EOF'
-          import os
-          p = 'assets/engine/pdfjs/web/viewer.html'
-          if not os.path.exists(p):
-              print('viewer.html не найден — кнопка закрытия не вшита')
-          else:
-              s = open(p, encoding='utf-8').read()
-              if 'UNLEX_VIEWER_CLOSE' not in s:
-                  js = ('<script id="UNLEX_VIEWER_CLOSE">\n'
-                        '(function(){\n'
-                        'function mk(){\n'
-                        '  if(document.getElementById("unlexCloseBtn")) return;\n'
-                        '  var b=document.createElement("button");\n'
-                        '  b.id="unlexCloseBtn";\n'
-                        '  b.textContent="\\u2716 Закрыть PDF";\n'
-                        '  b.style.cssText="position:fixed;top:6px;left:6px;z-index:2147483646;background:#6A1B9A;color:#fff;border:2px solid #fff;border-radius:10px;padding:9px 14px;font-size:14px;font-family:sans-serif;box-shadow:0 3px 10px rgba(0,0,0,.6)";\n'
-                        '  b.onclick=function(){\n'
-                        '    try{ if(history.length>1){ history.back(); } else { location.href="about:blank"; } }catch(e){}\n'
-                        '  };\n'
-                        '  (document.body||document.documentElement).appendChild(b);\n'
-                        '}\n'
-                        'if(document.readyState==="loading"){ document.addEventListener("DOMContentLoaded",mk); } else { mk(); }\n'
-                        '})();\n'
-                        '</script>\n')
-                  s = s.replace('</head>', js + '</head>', 1)
-                  open(p, 'w', encoding='utf-8').write(s)
-                  print('кнопка «✕ Закрыть PDF» вшита в просмотрщик')
-              else:
-                  print('кнопка закрытия уже есть')
-          EOF
-          python3 /tmp/closebtn.py
-
       - name: Restore keystore cache
         uses: actions/cache@v4
         with:
           path: ksstore
           key: unlex-keystore-v1
 
-      - name: Patch template (PDF + Apps + keyboard + file chooser)
+      - name: Patch template (apps bridge only, self-checking)
         run: |
           set -e
           cd "$PROJ"
-          TF=""
-          for CAND in "../engine/TemplateActivity.java" "engine/TemplateActivity.java"; do
-            if [ -f "$CAND" ]; then TF="$CAND"; fi
-          done
-          if [ -z "$TF" ]; then
-            TF=$(find "$GITHUB_WORKSPACE/extracted" -name 'TemplateActivity.java' -path '*/engine/*' | head -1)
-          fi
-          if [ -z "$TF" ] || [ ! -f "$TF" ]; then
-            echo "FATAL TemplateActivity.java не найден — вот что есть:"
-            find "$GITHUB_WORKSPACE/extracted" -name 'TemplateActivity.java'
-            exit 1
-          fi
+          TF=$(find "$GITHUB_WORKSPACE/extracted" -name 'TemplateActivity.java' -path '*/engine/*' | head -1)
+          [ -z "$TF" ] && TF=$(find "$GITHUB_WORKSPACE/extracted" -name 'TemplateActivity.java' | head -1)
+          [ -n "$TF" ] || { echo "FATAL TemplateActivity.java не найден"; exit 1; }
           echo "Шаблон найден: $TF"
-          python3 - "$TF" <<'PY'
-          import sys, re
-          p = sys.argv[1]
-          s = open(p, encoding='utf-8').read()
-          m = re.search(r'(\w+)\s*\.\s*setWebViewClient\s*\(', s)
+          cp "$TF" /tmp/TA_orig.java
+          python3 - "$TF" "$ANDROID_HOME/platforms/android-34/android.jar" <<'PY'
+          import sys, re, subprocess, os, shutil
+          p, AJ = sys.argv[1], sys.argv[2]
+          orig = open(p, encoding='utf-8').read()
+
+          def compile_ok(src):
+              shutil.rmtree('/tmp/tachk', ignore_errors=True)
+              os.makedirs('/tmp/tachk')
+              open('/tmp/TA_test.java', 'w', encoding='utf-8').write(src)
+              r = subprocess.run(['javac', '--release', '11', '-encoding', 'UTF-8',
+                                  '-classpath', AJ, '-d', '/tmp/tachk', '/tmp/TA_test.java'],
+                                 capture_output=True, text=True)
+              return r.returncode == 0, (r.stderr or '')[-1200:]
+
+          def class_close(s, cls):
+              i = s.find(cls)
+              if i == -1: return -1
+              b = s.find('{', i)
+              if b == -1: return -1
+              d = 0; j = b; instr = None
+              while j < len(s):
+                  c = s[j]
+                  if instr:
+                      if c == '\\': j += 2; continue
+                      if c == instr: instr = None
+                  elif c in '"\'':
+                      instr = c
+                  elif c == '{': d += 1
+                  elif c == '}':
+                      d -= 1
+                      if d == 0: return j
+                  j += 1
+              return -1
+
+          m = re.search(r'(\w+)\s*\.\s*setWebViewClient\s*\(', orig)
           if not m:
-              print('FATAL не нашёл setWebViewClient — не знаю имя WebView')
-              raise SystemExit
+              print('FATAL не нашёл setWebViewClient в шаблоне'); sys.exit(1)
           view = m.group(1)
-          i = m.end()
-          depth = 0
-          j = i
-          while j < len(s):
-              c = s[j]
-              if c in '({':
-                  depth += 1
-              elif c in ')}':
-                  depth -= 1
-              elif c == ';' and depth == 0:
-                  break
+          j = m.end(); depth = 0
+          while j < len(orig):
+              c = orig[j]
+              if c in '({': depth += 1
+              elif c in ')}': depth -= 1
+              elif c == ';' and depth == 0: break
               j += 1
-          ins = j + 1
-          if 'UNLEX_WEBSETTINGS' not in s:
-              st = ('@V@.getSettings().setJavaScriptEnabled(true);\n'
-                    '@V@.getSettings().setDomStorageEnabled(true);\n'
-                    '@V@.getSettings().setAllowFileAccess(true);\n'
-                    '@V@.getSettings().setCacheMode(android.webkit.WebSettings.LOAD_DEFAULT);\n'
-                    '@V@.getSettings().setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);\n').replace('@V@', view)
-              s = s[:ins] + '\n// UNLEX_WEBSETTINGS\n' + st + s[ins:]
-              ins += len('\n// UNLEX_WEBSETTINGS\n' + st)
-              print('WebView: JS, DOM-хранилище, file://, смешанный контент — включены')
+          INS = j + 1
+          print('WebView в шаблоне: ' + view)
+
+          def ins_stmt(s, code):
+              return s[:INS] + code + s[INS:]
+
+          def build(with_kbfix):
+              s = orig
+              if 'UNLEX_WEBSETTINGS' not in s:
+                  st = (view + '.getSettings().setJavaScriptEnabled(true);\n'
+                        + view + '.getSettings().setDomStorageEnabled(true);\n'
+                        + view + '.getSettings().setAllowFileAccess(true);\n'
+                        + view + '.getSettings().setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);\n')
+                  s = ins_stmt(s, '// UNLEX_WEBSETTINGS\n' + st)
+                  print('WebView: JS/DOM/file:// включены')
+              if 'UNLEX_APPS_REG' not in s:
+                  s = ins_stmt(s, '// UNLEX_APPS_REG\n' + view + '.addJavascriptInterface(new AppsBridge(this), "Apps");\n')
+                  print('Apps bridge зарегистрирован — канал Apps.list()/Apps.launch() доступен в собранном APK')
+              if with_kbfix and 'AndroidBug5497Workaround.assistActivity' not in s:
+                  s = ins_stmt(s, '// UNLEX_KBFIX\nAndroidBug5497Workaround.assistActivity(this);\n')
+              if with_kbfix and 'class AndroidBug5497Workaround' not in s:
+                  s += ('\n\nclass AndroidBug5497Workaround {\n'
+                        '    private android.view.View mChildOfContent;\n'
+                        '    private int usableHeightPrevious;\n'
+                        '    private android.view.ViewGroup.LayoutParams frameLayoutParams;\n\n'
+                        '    public static void assistActivity(android.app.Activity activity) {\n'
+                        '        new AndroidBug5497Workaround(activity);\n'
+                        '    }\n\n'
+                        '    private AndroidBug5497Workaround(android.app.Activity activity) {\n'
+                        '        try {\n'
+                        '        android.widget.FrameLayout content = (android.widget.FrameLayout) activity.findViewById(android.R.id.content);\n'
+                        '        if (content == null || content.getChildCount() == 0) return;\n'
+                        '        mChildOfContent = content.getChildAt(0);\n'
+                        '        frameLayoutParams = mChildOfContent.getLayoutParams();\n'
+                        '        mChildOfContent.getViewTreeObserver().addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener() {\n'
+                        '            public void onGlobalLayout() {\n'
+                        '                try { possiblyResizeChildrenOfContent(); } catch (Throwable t) {}\n'
+                        '            }\n'
+                        '        });\n'
+                        '        usableHeightPrevious = computeUsableHeight();\n'
+                        '        } catch (Throwable t) {}\n'
+                        '    }\n\n'
+                        '    private void possiblyResizeChildrenOfContent() {\n'
+                        '        int usableHeightNow = computeUsableHeight();\n'
+                        '        if (usableHeightNow != usableHeightPrevious) {\n'
+                        '            int sans = mChildOfContent.getRootView().getHeight();\n'
+                        '            int diff = sans - usableHeightNow;\n'
+                        '            if (diff > (sans / 4)) frameLayoutParams.height = sans - diff;\n'
+                        '            else frameLayoutParams.height = sans;\n'
+                        '            mChildOfContent.requestLayout();\n'
+                        '            usableHeightPrevious = usableHeightNow;\n'
+                        '        }\n'
+                        '    }\n\n'
+                        '    private int computeUsableHeight() {\n'
+                        '        android.graphics.Rect r = new android.graphics.Rect();\n'
+                        '        mChildOfContent.getWindowVisibleDisplayFrame(r);\n'
+                        '        return (r.bottom - r.top);\n'
+                        '    }\n'
+                        '}\n')
+              return s
+
+          full, err = compile_ok(build(True))
+          if full:
+              open(p, 'w', encoding='utf-8').write(build(True))
+              print('шаблон: ПОЛНАЯ версия скомпилирована и записана')
           else:
-              print('WebView: настройки уже есть')
-          if 'UNLEX_APPS_REG' not in s:
-              reg = '@V@.addJavascriptInterface(new AppsBridge(this), "Apps");\n'.replace('@V@', view)
-              s = s[:ins] + '// UNLEX_APPS_REG\n' + reg + s[ins:]
-              ins += len('// UNLEX_APPS_REG\n' + reg)
-              print('Apps bridge зарегистрирован — кнопка «Приложения Android» заработает в собранных APK')
-          else:
-              print('Apps bridge уже зарегистрирован')
-          if 'UNLEX_KBFIX' not in s:
-              kb = 'AndroidBug5497Workaround.assistActivity(this);\n'
-              s = s[:ins] + '// UNLEX_KBFIX\n' + kb + s[ins:]
-              ins += len('// UNLEX_KBFIX\n' + kb)
-              print('клавиатура: workaround 5497 вшит — окно сжимается под клавиатуру даже в fullscreen')
-          else:
-              print('клавиатура: workaround уже есть')
-          if 'UNLEX_FILECHOOSER' not in s:
-              if 'class FileChooserClient' not in s:
-                  s = s + ('\n\nclass FileChooserClient extends android.webkit.WebChromeClient {\n'
-                           '    static android.webkit.ValueCallback<android.net.Uri[]> pending;\n\n'
-                           '    @Override\n'
-                           '    public boolean onShowFileChooser(android.webkit.WebView wv, android.webkit.ValueCallback<android.net.Uri[]> cb, android.webkit.WebChromeClient.FileChooserParams params) {\n'
-                           '        android.app.Activity act = null;\n'
-                           '        try { act = (android.app.Activity) wv.getContext(); } catch (Throwable t) {}\n'
-                           '        if (act == null) { try { cb.onReceiveValue(null); } catch (Throwable t2) {} return false; }\n'
-                           '        FileChooserClient.pending = cb;\n'
-                           '        android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_GET_CONTENT);\n'
-                           '        i.addCategory(android.content.Intent.CATEGORY_OPENABLE);\n'
-                           '        i.setType("*/*");\n'
-                           '        try { act.startActivityForResult(i, 771); } catch (Throwable t) { FileChooserClient.pending = null; try { cb.onReceiveValue(null); } catch (Throwable t2) {} return false; }\n'
-                           '        return true;\n'
-                           '    }\n'
-                           '}\n')
-                  print('класс FileChooserClient добавлен в шаблон')
-              fc_method = (
-                  '    @Override\n'
-                  '    public boolean onShowFileChooser(android.webkit.WebView wv, android.webkit.ValueCallback<android.net.Uri[]> cb, android.webkit.WebChromeClient.FileChooserParams params) {\n'
-                  '        android.app.Activity act = null;\n'
-                  '        try { act = (android.app.Activity) wv.getContext(); } catch (Throwable t) {}\n'
-                  '        if (act == null) { try { cb.onReceiveValue(null); } catch (Throwable t2) {} return false; }\n'
-                  '        FileChooserClient.pending = cb;\n'
-                  '        android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_GET_CONTENT);\n'
-                  '        i.addCategory(android.content.Intent.CATEGORY_OPENABLE);\n'
-                  '        i.setType("*/*");\n'
-                  '        try { act.startActivityForResult(i, 771); } catch (Throwable t) { FileChooserClient.pending = null; try { cb.onReceiveValue(null); } catch (Throwable t2) {} return false; }\n'
-                  '        return true;\n'
-                  '    }\n'
-              )
-              k = s.find('setWebChromeClient')
-              if k == -1:
-                  line = view + '.setWebChromeClient(new FileChooserClient());\n'
-                  s = s[:ins] + line + s[ins:]
-                  ins += len(line)
-                  print('выбор файлов: назначен свой WebChromeClient — поля загрузки в WebView теперь открывают системный выбор файла')
+              print('полная версия не скомпилировалась, откат на безопасную:')
+              print(err)
+              safe, err2 = compile_ok(build(False))
+              if safe:
+                  open(p, 'w', encoding='utf-8').write(build(False))
+                  print('шаблон: БЕЗОПАСНАЯ версия записана (клавиатурный фикс пропущен)')
               else:
-                  kk = s.find('new WebChromeClient', max(0, k - 30))
-                  if kk != -1:
-                      p1 = s.find('(', kk)
-                      depth2 = 0
-                      p2 = p1
-                      while p2 < len(s):
-                          if s[p2] == '(':
-                              depth2 += 1
-                          elif s[p2] == ')':
-                              depth2 -= 1
-                          if depth2 == 0:
-                              break
-                          p2 += 1
-                      ob = s.find('{', p2)
-                      if ob != -1:
-                          s = s[:ob + 1] + fc_method + s[ob + 1:]
-                          print('выбор файлов: метод onShowFileChooser вшит в существующий WebChromeClient')
-                      else:
-                          print('предупреждение: не нашёл тело существующего WebChromeClient')
-                  else:
-                      print('предупреждение: setWebChromeClient найден, но класс не распознан — выбор файлов может не работать')
-              mres = re.search(r'public\s+void\s+onActivityResult\s*\(', s)
-              handler = (
-                  '\nif (requestCode == 771 && FileChooserClient.pending != null) {\n'
-                  'android.webkit.ValueCallback<android.net.Uri[]> cbFC = FileChooserClient.pending;\n'
-                  'FileChooserClient.pending = null;\n'
-                  'android.net.Uri[] resFC = null;\n'
-                  'if (resultCode == RESULT_OK && data != null && data.getData() != null) resFC = new android.net.Uri[]{ data.getData() };\n'
-                  'try { cbFC.onReceiveValue(resFC); } catch (Throwable tFC) {}\n'
-                  'return;\n'
-                  '}\n')
-              if mres:
-                  ob2 = s.find('{', mres.end())
-                  if ob2 != -1:
-                      s = s[:ob2 + 1] + handler + s[ob2 + 1:]
-                      print('выбор файлов: обработка результата вшита в существующий onActivityResult')
-              else:
-                  marker = '\n\nclass AndroidBug5497Workaround'
-                  mi = s.find(marker)
-                  method_txt = (
-                      '\n    @Override\n'
-                      '    protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {\n'
-                      '        super.onActivityResult(requestCode, resultCode, data);\n' + handler + '    }\n')
-                  if mi != -1:
-                      s = s[:mi] + method_txt + s[mi:]
-                  else:
-                      s = s + method_txt
-                  print('выбор файлов: добавлен метод onActivityResult')
-              s = s.replace('// UNLEX_FILECHOOSER', '// UNLEX_FILECHOOSER_DONE', 1)
-              open(p, 'w', encoding='utf-8').write(s)
-              print('выбор файлов: блок установлен')
-          else:
-              print('выбор файлов: уже вшит')
-          if 'UNLEX_PDF_GUARD' not in s:
-              dl = ('@V@.setDownloadListener(new android.webkit.DownloadListener(){\n'
-                    'public void onDownloadStart(String u, String ua, String cd, String mt, long ln){\n'
-                    'try{\n'
-                    'if(u == null) return;\n'
-                    'String lu = u.toLowerCase();\n'
-                    '@V@.getSettings().setAllowFileAccessFromFileURLs(true);\n'
-                    '@V@.getSettings().setAllowUniversalAccessFromFileURLs(true);\n'
-                    'if(lu.startsWith("data:")){\n'
-                    'int c = u.indexOf(\',\');\n'
-                    'byte[] raw = android.util.Base64.decode(u.substring(c + 1), android.util.Base64.DEFAULT);\n'
-                    'java.io.File dlDir = @V@.getContext().getExternalFilesDir(null);\n'
-                    'if (dlDir == null) dlDir = getCacheDir();\n'
-                    'java.io.File dd = new java.io.File(dlDir, "Download");\n'
-                    'dd.mkdirs();\n'
-                    'java.io.File f = new java.io.File(dd, "doc_" + System.currentTimeMillis() + ".pdf");\n'
-                    'java.io.FileOutputStream fo = new java.io.FileOutputStream(f);\n'
-                    'fo.write(raw); fo.close();\n'
-                    'android.widget.Toast.makeText(@V@.getContext(), "PDF сохранён: " + f.getAbsolutePath(), android.widget.Toast.LENGTH_LONG).show();\n'
-                    '@V@.loadUrl("file:///android_asset/pdfjs/web/viewer.html?file=" + android.net.Uri.encode(f.getAbsolutePath(), "/"));\n'
-                    '} else if(lu.contains(".pdf")){\n'
-                    'String p = u.replaceFirst("(?i)^file://", "");\n'
-                    '@V@.loadUrl("file:///android_asset/pdfjs/web/viewer.html?file=" + android.net.Uri.encode(p, "/"));\n'
-                    '} else {\n'
-                    'java.io.File dlDir2 = @V@.getContext().getExternalFilesDir(null);\n'
-                    'if (dlDir2 == null) dlDir2 = getCacheDir();\n'
-                    'java.io.File dd2 = new java.io.File(dlDir2, "Download");\n'
-                    'dd2.mkdirs();\n'
-                    'android.widget.Toast.makeText(@V@.getContext(), "Файл сохраняется: " + dd2.getAbsolutePath(), android.widget.Toast.LENGTH_LONG).show();\n'
-                    '}\n'
-                    '}catch(Throwable t){}\n'
-                    '}\n'
-                    '});\n').replace('@V@', view)
-              s = s[:ins] + '\n// UNLEX_PDF_GUARD\n' + dl + s[ins:]
-              ins += len('\n// UNLEX_PDF_GUARD\n' + dl)
-              print('PDF guard вшит (WebView=' + view + ', сохранение в видимую папку Download)')
-          else:
-              print('PDF guard уже вшит')
-          guard_js = ('(function(){ if(window.__unlexPdf) return; window.__unlexPdf = 1;\n'
-                'document.addEventListener("click", function(e){\n'
-                'try{\n'
-                'var a = e.target && e.target.closest ? e.target.closest("a") : null;\n'
-                'if(!a) return;\n'
-                'var h = a.getAttribute("href") || "";\n'
-                'if(h.indexOf("blob:") === 0 || h.indexOf("data:application/pdf") === 0){\n'
-                'e.preventDefault(); e.stopPropagation();\n'
-                'if(h.indexOf("data:") === 0){ location.href = h; return; }\n'
-                'fetch(h).then(function(r){ return r.blob(); }).then(function(b){\n'
-                'var fr = new FileReader();\n'
-                'fr.onload = function(){ location.href = fr.result; };\n'
-                'fr.readAsDataURL(b);\n'
-                '}).catch(function(){});\n'
-                '}\n'
-                '}catch(x){}\n'
-                '}, true);\n'
-                '})();')
-          gs = guard_js.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n')
-          m2 = re.search(r'public\s+void\s+onPageFinished\s*\([^)]*\)\s*\{', s)
-          if m2 and '__unlexPdf' not in s[:m2.start()]:
-              k = m2.end()
-              depth = 1
-              n = k
-              while n < len(s) and depth > 0:
-                  if s[n] == '{':
-                      depth += 1
-                  elif s[n] == '}':
-                      depth -= 1
-                  n += 1
-              s = s[:n - 1] + view + '.evaluateJavascript("' + gs + '", null);\n        ' + s[n - 1:]
-              print('JS-перехватчик вшит в onPageFinished')
-          else:
-              print('предупреждение: onPageFinished не найден — blob-экспорты будут работать только через DownloadListener')
-          if '@V@' in s:
-              s = s.replace('@V@', view)
-              print('страховка: все оставшиеся @V@ заменены на ' + view)
-          if 'class AndroidBug5497Workaround' not in s:
-              helper = ('\n\nclass AndroidBug5497Workaround {\n'
-                  '    private android.view.View mChildOfContent;\n'
-                  '    private int usableHeightPrevious;\n'
-                  '    private android.view.ViewGroup.LayoutParams frameLayoutParams;\n\n'
-                  '    public static void assistActivity(android.app.Activity activity) {\n'
-                  '        new AndroidBug5497Workaround(activity);\n'
-                  '    }\n\n'
-                  '    private AndroidBug5497Workaround(android.app.Activity activity) {\n'
-                  '        try {\n'
-                  '        android.widget.FrameLayout content = (android.widget.FrameLayout) activity.findViewById(android.R.id.content);\n'
-                  '        if (content == null || content.getChildCount() == 0) return;\n'
-                  '        mChildOfContent = content.getChildAt(0);\n'
-                  '        frameLayoutParams = mChildOfContent.getLayoutParams();\n'
-                  '        mChildOfContent.getViewTreeObserver().addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener() {\n'
-                  '            public void onGlobalLayout() {\n'
-                  '                try { possiblyResizeChildrenOfContent(); } catch (Throwable t) {}\n'
-                  '            }\n'
-                  '        });\n'
-                  '        usableHeightPrevious = computeUsableHeight();\n'
-                  '        } catch (Throwable t) {}\n'
-                  '    }\n\n'
-                  '    private void possiblyResizeChildrenOfContent() {\n'
-                  '        int usableHeightNow = computeUsableHeight();\n'
-                  '        if (usableHeightNow != usableHeightPrevious) {\n'
-                  '            int usableHeightSansKeyboard = mChildOfContent.getRootView().getHeight();\n'
-                  '            int heightDifference = usableHeightSansKeyboard - usableHeightNow;\n'
-                  '            if (heightDifference > (usableHeightSansKeyboard / 4)) {\n'
-                  '                frameLayoutParams.height = usableHeightSansKeyboard - heightDifference;\n'
-                  '            } else {\n'
-                  '                frameLayoutParams.height = usableHeightSansKeyboard;\n'
-                  '            }\n'
-                  '            mChildOfContent.requestLayout();\n'
-                  '            usableHeightPrevious = usableHeightNow;\n'
-                  '        }\n'
-                  '    }\n\n'
-                  '    private int computeUsableHeight() {\n'
-                  '        android.graphics.Rect r = new android.graphics.Rect();\n'
-                  '        mChildOfContent.getWindowVisibleDisplayFrame(r);\n'
-                  '        return (r.bottom - r.top);\n'
-                  '    }\n'
-                  '}\n')
-              s = s + helper
-              print('класс AndroidBug5497Workaround добавлен в шаблон')
-          open(p, 'w', encoding='utf-8').write(s)
-          print('Шаблон полностью пропатчен')
+                  print('безопасная тоже не прошла — записываю оригинал без правок')
+                  print(err2)
+                  open(p, 'w', encoding='utf-8').write(orig)
           PY
 
       - name: Make template.dex + unlex.keystore + default icon
@@ -1601,10 +1348,10 @@ jobs:
           set -e
           cd "$PROJ"
           mkdir -p assets/engine assets/bin
-
-          if [ -f ../engine/TemplateActivity.java ]; then cp ../engine/TemplateActivity.java /tmp/TemplateActivity.java
-          elif [ -f engine/TemplateActivity.java ]; then cp engine/TemplateActivity.java /tmp/TemplateActivity.java
-          else echo "[ошибка] engine/TemplateActivity.java не найден"; exit 1; fi
+          TF=$(find "$GITHUB_WORKSPACE/extracted" -name 'TemplateActivity.java' -path '*/engine/*' | head -1)
+          [ -z "$TF" ] && TF=$(find "$GITHUB_WORKSPACE/extracted" -name 'TemplateActivity.java' | head -1)
+          [ -n "$TF" ] || { echo "[ошибка] TemplateActivity.java не найден"; exit 1; }
+          cp "$TF" /tmp/TemplateActivity.java
           head -1 /tmp/TemplateActivity.java
 
           cat > /tmp/AppsBridge.java <<'EOF'
@@ -1691,7 +1438,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/d8" --release --min-api 21 --lib "$AJ" \
             --output /tmp/tdex /tmp/tcls/com/unlex/app/*.class
           cp /tmp/tdex/classes.dex assets/engine/template.dex
-          echo "template.dex ready (chooser + saveFile + roles + fullscreen + Apps + PDF + keyboard + filepicker): $(ls -l assets/engine/template.dex)"
+          echo "template.dex ready (settings + Apps + keyboard): $(ls -l assets/engine/template.dex)"
 
           python3 - <<'PY'
           import re
@@ -1724,7 +1471,7 @@ jobs:
               -dname "CN=Unlex"
             echo "keystore: создан новый (первая сборка)"
           else
-            echo "keystore: восстановлен из кэша — подпись совпадает с прежними сборками"
+            echo "keystore: восстановлен из кэша"
           fi
           cp "$GITHUB_WORKSPACE/ksstore/unlex.keystore" assets/bin/unlex.keystore
           cp "$GITHUB_WORKSPACE/ksstore/unlex.keystore" assets/unlex.keystore
@@ -1775,7 +1522,7 @@ jobs:
           print('default_icon.png ready:', len(png), 'bytes')
           PY
 
-      - name: Android apps button shim (launcher mode)
+      - name: Android apps button shim (click + FAB)
         run: |
           set -e
           cd "$PROJ"
@@ -1785,8 +1532,6 @@ jobs:
           (function(){
             if(window.__unlexAppsShim) return;
             window.__unlexAppsShim = 1;
-            var origAlert = window.alert;
-            var origConfirm = window.confirm;
             function isApk(){
               try { return !!(window.Apps && window.Apps.list && window.Apps.launch); }
               catch(e){ return false; }
@@ -1828,15 +1573,14 @@ jobs:
                   it.onclick = function(){ try{ window.Apps.launch(a.pkg); d.remove(); }catch(e){} };
                   box.appendChild(it);
                 });
-              }catch(e){
-                try { origAlert('Apps: ' + e); } catch(x){}
-              }
+              }catch(e){}
             }
             window.showAppsPanel = showPanel;
             function isAppsButton(t){
               t = String(t || '').toLowerCase();
               return (t.indexOf('приложен') >= 0 && (t.indexOf('андроид') >= 0 || t.indexOf('android') >= 0))
-                  || t.indexOf('android apps') >= 0;
+                  || t.indexOf('android apps') >= 0
+                  || (t.indexOf('apk') >= 0 && t.indexOf('приложен') >= 0);
             }
             document.addEventListener('click', function(e){
               if(!isApk()) return;
@@ -1844,18 +1588,19 @@ jobs:
               while(el && el !== document.body){
                 var txt = el.textContent || '';
                 if(isAppsButton(txt) && txt.length < 120){
-                  e.preventDefault(); e.stopPropagation();
+                  e.preventDefault();
+                  e.stopPropagation();
                   showPanel();
                   return;
                 }
                 el = el.parentElement;
               }
             }, true);
+            var origAlert = window.alert;
+            var origConfirm = window.confirm;
             function isLauncherMsg(s){
               s = String(s || '').toLowerCase();
-              var hits = 0;
-              ['лаунчер','apk','приложен','запуск','apps'].forEach(function(w){ if(s.indexOf(w) >= 0) hits++; });
-              return hits >= 1;
+              return s.indexOf('лаунчер') >= 0 || (s.indexOf('apk') >= 0 && s.indexOf('установ') >= 0);
             }
             window.alert = function(msg){
               if(isApk() && isLauncherMsg(msg)){ showPanel(); return; }
@@ -1870,8 +1615,9 @@ jobs:
               var b = document.createElement('button');
               b.id = 'unlexAppsFab';
               b.textContent = '\uD83D\uDCF1';
+              b.title = 'Приложения Android';
               b.style.cssText = 'position:fixed;right:10px;top:60%;z-index:2147482999;width:46px;height:46px;border-radius:50%;border:2px solid #FDD835;background:#6A1B9A;color:#fff;font-size:22px;box-shadow:0 3px 12px rgba(0,0,0,.6)';
-              b.onclick = function(){ showPanel(); };
+              b.onclick = function(e){ e.stopPropagation(); showPanel(); };
               (document.body||document.documentElement).appendChild(b);
             }
             if(document.readyState === 'loading'){
@@ -1894,7 +1640,7 @@ jobs:
                   'if [ -f "$ENGINE/apps_shim.html" ] && [ -f "$OUT/assets/www/index.html" ]; then\n'
                   '  if ! grep -q UNLEX_APPS_SHIM "$OUT/assets/www/index.html"; then\n'
                   '    sed -i "/<head>/r $ENGINE/apps_shim.html" "$OUT/assets/www/index.html" 2>/dev/null\n'
-                  '    grep -q UNLEX_APPS_SHIM "$OUT/assets/www/index.html" && echo "[движок] шим «Приложения Android» вшит (клик по пункту меню + кнопка 📱 на экране)"\n'
+                  '    grep -q UNLEX_APPS_SHIM "$OUT/assets/www/index.html" && echo "[движок] шим «Приложения Android» вшит (перехват клика + кнопка 📱)"\n'
                   '  fi\n'
                   'fi\n'
                   '# UNLEX_APPS_SHIM\n'
@@ -1919,216 +1665,12 @@ jobs:
           if 'apps_shim.html' in s:
               print('BuilderBridge: apps_shim уже переносится')
           else:
-              anchor = 'try { copyAssetDir("engine/pdfjs", new File(engineDir(), "pdfjs")); } catch (Throwable t) {}'
-              if anchor in s:
-                  s = s.replace(anchor, anchor + '\n        try { copyAsset("engine/apps_shim.html", new File(engineDir(), "apps_shim.html")); } catch (Throwable t) {}', 1)
-              else:
-                  a2 = 'copyAsset("engine/apksigner.dex", new File(engineDir(), "apksigner.dex"));'
-                  s = s.replace(a2, a2 + '\n        try { copyAsset("engine/apps_shim.html", new File(engineDir(), "apps_shim.html")); } catch (Throwable t) {}', 1)
+              a2 = 'copyAsset("engine/apksigner.dex", new File(engineDir(), "apksigner.dex"));'
+              if a2 not in s:
+                  print('FATAL не нашёл якорь apksigner.dex в BuilderBridge.java'); raise SystemExit
+              s = s.replace(a2, a2 + '\n        try { copyAsset("engine/apps_shim.html", new File(engineDir(), "apps_shim.html")); } catch (Throwable t) {}', 1)
               open('BuilderBridge.java', 'w', encoding='utf-8').write(s)
               print('BuilderBridge: apps_shim.html переносится в движок')
-          PY
-
-      - name: Deliver pdf.js to engine on device
-        run: |
-          set -e
-          cd "$PROJ"
-          python3 - <<'PY'
-          s = open('BuilderBridge.java', encoding='utf-8').read()
-          if 'engine/pdfjs' in s:
-              print('BuilderBridge: pdfjs уже переносится')
-          else:
-              anchor = 'copyAsset("engine/apksigner.dex", new File(engineDir(), "apksigner.dex"));'
-              if anchor not in s:
-                  print('FATAL не нашёл якорь apksigner.dex в BuilderBridge.java')
-                  raise SystemExit
-              s = s.replace(anchor, anchor + '\n        try { copyAssetDir("engine/pdfjs", new File(engineDir(), "pdfjs")); } catch (Throwable t) {}', 1)
-              method = (
-                  '    private void copyAssetDir(String assetDir, File dst) {\n'
-                  '        try {\n'
-                  '            String[] items = ctx.getAssets().list(assetDir);\n'
-                  '            if (items == null || items.length == 0) {\n'
-                  '                copyAsset(assetDir, dst);\n'
-                  '                return;\n'
-                  '            }\n'
-                  '            dst.mkdirs();\n'
-                  '            for (String it : items) {\n'
-                  '                File child = new File(dst, it);\n'
-                  '                if (ctx.getAssets().list(assetDir + "/" + it).length == 0) {\n'
-                  '                    copyAsset(assetDir + "/" + it, child);\n'
-                  '                } else {\n'
-                  '                    copyAssetDir(assetDir + "/" + it, child);\n'
-                  '                }\n'
-                  '            }\n'
-                  '        } catch (Throwable t) {}\n'
-                  '    }\n\n'
-              )
-              idx = s.find('    @JavascriptInterface')
-              if idx == -1:
-                  print('FATAL не нашёл место для метода copyAssetDir')
-                  raise SystemExit
-              s = s[:idx] + method + s[idx:]
-              open('BuilderBridge.java', 'w', encoding='utf-8').write(s)
-              print('BuilderBridge: pdf.js теперь переносится в движок — приложения получат встроенный просмотрщик')
-          PY
-
-      - name: Notes keyboard shim (win-aware)
-        run: |
-          set -e
-          cd "$PROJ"
-
-          cat > assets/engine/kb_shim.html <<'EOF'
-          <script id="UNLEX_KB_SHIM">
-          (function(){
-            if(window.__unlexKbShim) return;
-            window.__unlexKbShim = 1;
-            var vv = window.visualViewport || null;
-            function editable(el){
-              if(!el) return false;
-              var t = (el.tagName || '').toLowerCase();
-              return t === 'textarea' || t === 'input' || el.isContentEditable === true;
-            }
-            function winOf(el){
-              var n = el;
-              while(n){
-                if(n.classList && n.classList.contains('win')) return n;
-                n = n.parentElement;
-              }
-              return null;
-            }
-            function innerH(){ return window.innerHeight || document.documentElement.clientHeight; }
-            function viewH(){ return vv ? Math.round(vv.height) : innerH(); }
-            function kbH(){
-              var d = innerH() - viewH();
-              if(d > 80) return d;
-              return editable(document.activeElement) ? Math.round(innerH() * 0.42) : 0;
-            }
-            function caretScroll(){
-              var el = document.activeElement;
-              if(!editable(el)) return;
-              var vh = viewH();
-              var r = null;
-              try{
-                var s = window.getSelection();
-                if(s && s.rangeCount && !s.isCollapsed) r = s.getRangeAt(0).getBoundingClientRect();
-              }catch(e){}
-              if(!r || (r.top === 0 && r.bottom === 0)) r = el.getBoundingClientRect();
-              if(r.bottom > vh - 4){
-                var d = r.bottom - (vh - 60);
-                var sc = el;
-                while(sc && sc !== document.body){
-                  var oy;
-                  try { oy = getComputedStyle(sc).overflowY; } catch(e){ oy = ''; }
-                  if(oy === 'auto' || oy === 'scroll' || (sc.classList && sc.classList.contains('content'))){
-                    sc.scrollTop += d;
-                    return;
-                  }
-                  sc = sc.parentElement;
-                }
-                try { window.scrollBy(0, d); } catch(e){}
-              }
-            }
-            function shrinkWin(w){
-              var k = kbH();
-              if(k < 80) return;
-              if(w.__unlexH === undefined || w.__unlexH === null) w.__unlexH = w.style.height || '';
-              var r = w.getBoundingClientRect();
-              var targetBottom = innerH() - k;
-              var nh = r.height - (r.bottom - targetBottom);
-              if(nh > 200){
-                w.style.height = nh + 'px';
-                w.__kbShrunk = 1;
-              }
-            }
-            function restoreWin(w){
-              if(w.__kbShrunk){
-                w.style.height = w.__unlexH || '';
-                w.__unlexH = null;
-                w.__kbShrunk = 0;
-              }
-            }
-            var curWin = null;
-            function onFocus(){
-              var el = document.activeElement;
-              if(!editable(el)) return;
-              curWin = winOf(el);
-              if(curWin) setTimeout(function(){ shrinkWin(curWin); caretScroll(); }, 350);
-              else setTimeout(caretScroll, 300);
-            }
-            document.addEventListener('focusin', function(e){
-              if(!editable(e.target)) return;
-              onFocus();
-            }, true);
-            document.addEventListener('input', function(){
-              if(!editable(document.activeElement)) return;
-              caretScroll();
-              if(curWin) shrinkWin(curWin);
-            }, true);
-            document.addEventListener('focusout', function(){
-              setTimeout(function(){
-                if(curWin){ restoreWin(curWin); curWin = null; }
-                if(vv && editable(document.activeElement)) return;
-              }, 450);
-            }, true);
-            if(vv){
-              vv.addEventListener('resize', function(){
-                if(editable(document.activeElement)){
-                  if(curWin) shrinkWin(curWin);
-                  caretScroll();
-                } else if(curWin){
-                  restoreWin(curWin);
-                  curWin = null;
-                }
-              });
-            }
-          })();
-          </script>
-          EOF
-
-          python3 - <<'PY'
-          p = 'assets/engine/build.sh'
-          s = open(p, encoding='utf-8').read()
-          if 'UNLEX_KB_SHIM' in s:
-              print('build.sh: шим клавиатуры уже есть')
-          else:
-              guard = (
-                  '# UNLEX_KB_SHIM\n'
-                  'if [ -f "$ENGINE/kb_shim.html" ] && [ -f "$OUT/assets/www/index.html" ]; then\n'
-                  '  if ! grep -q UNLEX_KB_SHIM "$OUT/assets/www/index.html"; then\n'
-                  '    sed -i "/<head>/r $ENGINE/kb_shim.html" "$OUT/assets/www/index.html" 2>/dev/null\n'
-                  '    grep -q UNLEX_KB_SHIM "$OUT/assets/www/index.html" && echo "[движок] шим клавиатуры вшит — окно заметок сжимается, курсор следует за вводом"\n'
-                  '  fi\n'
-                  'fi\n'
-                  '# UNLEX_KB_SHIM\n'
-              )
-              lines = s.splitlines(True)
-              idx = None
-              for i, ln in enumerate(lines):
-                  if '"$AAPT"' in ln and 'package' in ln:
-                      idx = i
-                      break
-              if idx is None:
-                  s = s + guard
-              else:
-                  lines.insert(idx, guard)
-                  s = ''.join(lines)
-              open(p, 'w', encoding='utf-8').write(s)
-              print('build.sh: шим клавиатуры добавлен')
-          PY
-
-          python3 - <<'PY'
-          s = open('BuilderBridge.java', encoding='utf-8').read()
-          if 'kb_shim.html' in s:
-              print('BuilderBridge: kb_shim уже переносится')
-          else:
-              anchor = 'try { copyAsset("engine/apps_shim.html", new File(engineDir(), "apps_shim.html")); } catch (Throwable t) {}'
-              if anchor in s:
-                  s = s.replace(anchor, anchor + '\n        try { copyAsset("engine/kb_shim.html", new File(engineDir(), "kb_shim.html")); } catch (Throwable t) {}', 1)
-              else:
-                  a2 = 'copyAsset("engine/apksigner.dex", new File(engineDir(), "apksigner.dex"));'
-                  s = s.replace(a2, a2 + '\n        try { copyAsset("engine/kb_shim.html", new File(engineDir(), "kb_shim.html")); } catch (Throwable t) {}', 1)
-              open('BuilderBridge.java', 'w', encoding='utf-8').write(s)
-              print('BuilderBridge: kb_shim.html переносится в движок')
           PY
 
       - name: Build APK
@@ -2154,7 +1696,7 @@ jobs:
           mkdir -p /tmp/jni/lib/arm64-v8a
           cp assets/bin/aapt /tmp/jni/lib/arm64-v8a/libaapt.so
           (cd /tmp/jni && zip -q /tmp/app-unsigned.apk lib/arm64-v8a/libaapt.so)
-          echo "aapt упакован как libaapt.so (запускаемый из nativeLibraryDir)"
+          echo "aapt упакован как libaapt.so"
           cp "$GITHUB_WORKSPACE/ksstore/unlex.keystore" /tmp/debug.keystore
           "$BT/zipalign" -f 4 /tmp/app-unsigned.apk /tmp/app-aligned.apk
           "$BT/apksigner" sign --ks /tmp/debug.keystore --ks-pass pass:unlex2026 \
